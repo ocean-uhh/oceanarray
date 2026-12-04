@@ -299,3 +299,38 @@ forbidden_modules = ["oceanarray.reports"]
 # package root (provenance reads the package version there).
 allow_indirect_imports = true
 ignore_imports = ["oceanarray.plotters.** -> oceanarray.reports._vendored.**"]
+
+[[tool.importlinter.contracts]]
+name = "T-S panels and colorbars import only numpy, matplotlib, config.unit_tables and the shared report layer"
+type = "forbidden"
+source_modules = ["oceanarray.plotters.ts_panels", "oceanarray.plotters.colorbars"]
+# Every other part of the package, by name (ts_panels also uses colorbars). Direct
+# imports only: config.unit_tables reads _deprecated and exceptions itself.
+forbidden_modules = [
+  "oceanarray.analysis", "oceanarray.cli", "oceanarray.mooring", "oceanarray.pipeline",
+  "oceanarray.readers", "oceanarray.writers", "oceanarray.legacy",
+  "oceanarray.config.labels", "oceanarray.config.parameters",
+  "oceanarray.config.validation",
+  "oceanarray.plotters._cli_legacy", "oceanarray.plotters.animation",
+  "oceanarray.plotters.current", "oceanarray.plotters.diagnostic",
+  "oceanarray.plotters.flags", "oceanarray.plotters.helpers",
+  "oceanarray.plotters.hydrography", "oceanarray.plotters.primitives",
+  "oceanarray.plotters.site", "oceanarray.plotters.spectrum",
+  "oceanarray.plotters.timeseries", "oceanarray.plotters.ts",
+  "oceanarray.reports._array", "oceanarray.reports._breadcrumb",
+  "oceanarray.reports._captions", "oceanarray.reports._concat",
+  "oceanarray.reports._env", "oceanarray.reports._figdebug", "oceanarray.reports._grid",
+  "oceanarray.reports._gridcat", "oceanarray.reports._html_helpers",
+  "oceanarray.reports._instrument", "oceanarray.reports._instrument_text",
+  "oceanarray.reports._masthead", "oceanarray.reports._mooring",
+  "oceanarray.reports._navs", "oceanarray.reports._pdf", "oceanarray.reports._plots",
+  "oceanarray.reports._qcflags", "oceanarray.reports._read",
+  "oceanarray.reports._recovery_table", "oceanarray.reports._slots",
+  "oceanarray.reports._stack", "oceanarray.reports._summary",
+  "oceanarray.reports._verb", "oceanarray.reports.design",
+  "oceanarray.paths", "oceanarray.logger", "oceanarray.provenance",
+  "oceanarray.instruments", "oceanarray.location", "oceanarray.physics",
+  "oceanarray.history", "oceanarray.inspect", "oceanarray.exceptions",
+  "oceanarray.mask_rules", "oceanarray.originator_flags", "oceanarray._deprecated",
+]
+allow_indirect_imports = true

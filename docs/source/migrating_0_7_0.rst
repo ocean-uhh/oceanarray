@@ -138,6 +138,32 @@ a grid) hides values by the default rule (flag 4) in ``<var>_qc`` and in the
 originator's mapped flag, no longer by flags 3, 4 and 9 in ``<var>_qc``. A stack
 or Stack cat with a recorded rule gives the same values as before.
 
+T-S contour helpers and colorbar percentiles
+--------------------------------------------
+
+These names still work, with a ``DeprecationWarning``, until 0.8.0.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - Old name
+     - Use instead
+   * - ``oceanarray.plotters.ts.sigma0_contours``
+     - ``oceanarray.plotters.ts_panels.draw_ts_contours``
+   * - ``oceanarray.plotters.ts.draw_sigma0_contours``
+     - ``oceanarray.plotters.ts_panels.draw_ts_contours``
+   * - ``oceanarray.plotters.ts.SIGMA_LABEL_EDGE``
+     - ``oceanarray.plotters.ts_panels.SIGMA_LABEL_EDGE``
+   * - ``oceanarray.plotters.ts.SIGMA_LABELS_PER_CONTOUR``
+     - ``oceanarray.plotters.ts_panels.SIGMA_LABELS_PER_CONTOUR``
+   * - ``oceanarray.plotters.ts.SIGMA_LABEL_SPACING``
+     - ``oceanarray.plotters.ts_panels.SIGMA_LABEL_SPACING``
+   * - ``oceanarray.config.parameters.COLORBAR_PLOW``
+     - ``oceanarray.plotters.colorbars.colorbar_norm(percentiles=...)``
+   * - ``oceanarray.config.parameters.COLORBAR_PHIGH``
+     - ``oceanarray.plotters.colorbars.colorbar_norm(percentiles=...)``
+
 Keywords that say what they carry
 ---------------------------------
 
