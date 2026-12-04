@@ -345,7 +345,9 @@ def plot_ts_medians(
         Draws on *ax*.
     """
     xv, yv = _values(x, data), _values(y, data)
-    edge = {"markeredgecolor": "black", "markeredgewidth": 0.4, "zorder": zorder}
+edge = {"markeredgecolor": "black", "markeredgewidth": 0.4}
+    if zorder is not None:
+        edge["zorder"] = zorder
     if xerr is None and yerr is None:
         ax.plot(xv, yv, ls="none", marker=marker, color=color, ms=markersize, **edge)
     else:
