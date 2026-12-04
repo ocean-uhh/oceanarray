@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import matplotlib
 import matplotlib.colors as mcolors
 import matplotlib.ticker as mticker
 import numpy as np
@@ -13,6 +14,21 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 
 #: Percentiles of the data giving a colorbar's limits when none are given.
 COLORBAR_PERCENTILES: tuple[float, float] = (5, 95)
+
+
+def masked_white_cmap(name: str) -> mcolors.Colormap:
+    """Return the named colormap with masked (empty) values drawn white.
+
+    Parameters
+    ----------
+    name : str
+        A registered colormap name, e.g. ``"YlOrRd"``.
+
+    Returns
+    -------
+    matplotlib.colors.Colormap
+    """
+    return matplotlib.colormaps[name].with_extremes(bad="white")
 
 
 def unit_colorbar(
@@ -96,7 +112,7 @@ def nice_colorbar_bounds(vmin: float, vmax: float, n: int = 20) -> np.ndarray:
 
 
 def nice_colorbar_ticks(vmin: float, vmax: float, *, max_ticks: int = 6) -> np.ndarray:
-    """Return at most *max_ticks* round tick positions in ``[vmin, vmax]``, apart from the colour levels.
+    """Return at most *max_ticks* round tick positions in ``[vmin, vmax]``, apart from the color levels.
 
     Parameters
     ----------

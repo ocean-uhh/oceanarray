@@ -29,8 +29,7 @@ from oceanarray import _deprecated
 from oceanarray.reports._vendored import design_tokens as report_tokens
 
 from ..config import labels
-from .colorbars import colorbar_norm, nice_colorbar_ticks, unit_colorbar
-from .colorbars import nice_colorbar_bounds as nice_colorbar_bounds
+from . import colorbars
 from .helpers import grid_despine
 
 
@@ -140,7 +139,7 @@ def pcolormesh_panel(
     matplotlib.collections.Collection
         The pcolormesh / contourf artist.
     """
-    bounds, norm = colorbar_norm(data, vmin=vmin, vmax=vmax, n=n)
+    bounds, norm = colorbars.colorbar_norm(data, vmin=vmin, vmax=vmax, n=n)
     if extend != "neither":
         norm = mcolors.BoundaryNorm(bounds, ncolors=256, extend=extend)
     if style == "contourf":
@@ -155,7 +154,7 @@ def pcolormesh_panel(
             cmap=cmap,
             norm=norm,
         )
-    ticks = nice_colorbar_ticks(float(bounds[0]), float(bounds[-1]))
+    ticks = colorbars.nice_colorbar_ticks(float(bounds[0]), float(bounds[-1]))
     if cax is not None:
         cb = fig.colorbar(pc, cax=cax, ticks=ticks, extend=extend)
     else:
@@ -436,13 +435,15 @@ def draw_trajectory(
     if color_data is not None:
         points = np.array([x, y]).T.reshape(-1, 1, 2)
         segments = np.concatenate([points[:-1], points[1:]], axis=1)
-        bounds, norm = colorbar_norm(
+        bounds, norm = colorbars.colorbar_norm(
             vmin=float(np.nanmin(color_data)), vmax=float(np.nanmax(color_data))
         )
         lc = LineCollection(segments, cmap=cmap, norm=norm, linewidth=1.5)
         lc.set_array(color_data[:-1])
         ax.add_collection(lc)
-        unit_colorbar(cax, lc, unit=colorbar_unit or colorbar_label, ticks=bounds[::2])
+        colorbars.unit_colorbar(
+            cax, lc, unit=colorbar_unit or colorbar_label, ticks=bounds[::2]
+        )
     else:
         ax.plot(x, y, color="steelblue", linewidth=1.5)
 
@@ -483,7 +484,7 @@ def hodograph_panel(
     ``-lim..lim`` limits, and a subtle grid.  The panel does NOT draw its own
     colorbar — the caller owns one shared colorbar (all panels use the same 0->1
     plasma time mapping); pass the returned ``ScalarMappable`` to
-    :func:`unit_colorbar` on a shared ``cax`` from :func:`square_axes_grid`.
+    :func:`.colorbars.unit_colorbar` on a shared ``cax`` from :func:`square_axes_grid`.
 
     *e_v*, *n_v*, and *t_frac* must already be filtered to the same finite-valid
     indices (no NaN, same length).  *ax* is expected to be an exact square from
@@ -514,7 +515,7 @@ def hodograph_panel(
     step = max(1, len(e_v) // 2000)
     pts = np.array([e_v[::step], n_v[::step]]).T.reshape(-1, 1, 2)
     segs = np.concatenate([pts[:-1], pts[1:]], axis=1)
-    _bounds_lc, norm_lc = colorbar_norm(vmin=0.0, vmax=1.0, n=10)
+    _bounds_lc, norm_lc = colorbars.colorbar_norm(vmin=0.0, vmax=1.0, n=10)
     lc = LineCollection(segs, cmap="plasma", norm=norm_lc, lw=0.9, alpha=0.85)
     lc.set_array(t_frac[::step][:-1])
     ax.add_collection(lc)
@@ -857,10 +858,19 @@ def instrument_marks(ax: Any, pressures: Sequence[float], color: str = "0.15") -
     )
 
 
-#: Released names now private: each still imports, warning, until 0.8.0.
+#: Released names now private or moved to :mod:`.colorbars`: each still imports, warning, until 0.8.0.
 __getattr__ = _deprecated.moved_names(
     __name__,
     {
         "SectionScale": lambda: _SectionScale,
     },
+    moved=dict.fromkeys(
+        (
+            "colorbar_norm",
+            "nice_colorbar_bounds",
+            "nice_colorbar_ticks",
+            "unit_colorbar",
+        ),
+        colorbars,
+    ),
 )

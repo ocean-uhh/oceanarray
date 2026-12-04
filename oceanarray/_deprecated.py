@@ -307,6 +307,21 @@ RENAMED_NEXT: dict[str, str] = {
     "oceanarray.plotters.ts.SIGMA_LABEL_SPACING": (
         "oceanarray.plotters.ts_panels.SIGMA_LABEL_SPACING"
     ),
+    "oceanarray.plotters.ts.sigma_contour_levels": (
+        "oceanarray.plotters.ts_panels.sigma_contour_levels"
+    ),
+    "oceanarray.plotters.primitives.colorbar_norm": (
+        "oceanarray.plotters.colorbars.colorbar_norm"
+    ),
+    "oceanarray.plotters.primitives.nice_colorbar_bounds": (
+        "oceanarray.plotters.colorbars.nice_colorbar_bounds"
+    ),
+    "oceanarray.plotters.primitives.nice_colorbar_ticks": (
+        "oceanarray.plotters.colorbars.nice_colorbar_ticks"
+    ),
+    "oceanarray.plotters.primitives.unit_colorbar": (
+        "oceanarray.plotters.colorbars.unit_colorbar"
+    ),
     "oceanarray.config.parameters.COLORBAR_PLOW": (
         "oceanarray.plotters.colorbars.colorbar_norm(percentiles=...)"
     ),

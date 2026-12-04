@@ -66,7 +66,7 @@ def symmetric_limit(*fields: np.ndarray) -> float:
     return max(abs(float(lo)), abs(float(hi)), 1e-6)
 
 
-#: The lines marking each instrument's pressure on a section: grey, a little
+#: The lines marking each instrument's pressure on a section: gray, a little
 #: darker and wider than a hairline so they read over both ends of a colormap.
 INSTRUMENT_LINE: dict = {"color": "0.55", "lw": 0.6}
 
@@ -90,7 +90,7 @@ def _contour_by_deployment(
 ) -> None:
     """Contour *field* within each deployment's bins, so no line runs across a change.
 
-    Black lines with a thin white edge, so they read on dark colours.
+    Black lines with a thin white edge, so they read on dark colors.
     """
     from matplotlib import patheffects
 
@@ -113,7 +113,7 @@ def _contour_by_deployment(
 def _isopycnal_ends(
     pressure: np.ndarray, field: np.ndarray, levels: Sequence[float], name: str
 ) -> dict[str, float]:
-    """Return each level's pressure in the last time bin with values, labelled by *name*."""
+    """Return each level's pressure in the last time bin with values, labeled by *name*."""
     cols = np.flatnonzero(np.isfinite(field).any(axis=1))
     if not cols.size:
         return {}
@@ -180,9 +180,9 @@ def draw_site_sections(
     Turnarounds are shaded, each deployment's start is a thin dotted line
     marked by a ▼ above the top panel, and each deployment is named along the
     top; there are no horizontal gridlines, and the instruments measuring the
-    panel's variable are grey lines at their pressures (:data:`INSTRUMENT_LINE`);
+    panel's variable are gray lines at their pressures (:data:`INSTRUMENT_LINE`);
     isopycnals are black contours drawn within each deployment (no line runs
-    across a change), labelled in the right margin at each level's last depth.
+    across a change), labeled in the right margin at each level's last depth.
 
     Parameters
     ----------
@@ -431,14 +431,14 @@ def draw_site_ts(
         ax,
         salinity,
         theta,
-        c=[st["color"] for st in styles],
+        colors=[st["color"] for st in styles],
         linestyles=[st["ls"] for st in styles],
-        labels=list(names),
+        legend_labels=list(names),
+        linewidth=1.3,
         xlabel=labels.registry_label("salinity"),
         ylabel=labels.registry_label(
             "potential_temperature" if known else "temperature"
         ),
-        lw=1.3,
     )
     if pins is not None and pressure is not None:
         p_all = np.asarray(pressure, dtype=float)
@@ -478,7 +478,7 @@ def draw_site_ts(
                     reference_dbar=reference,
                 ),
                 levels=list(levels),
-                label=name,
+                fmt=f"{name} %g",
                 color="0.4",
                 linestyle=style,
                 fontsize="small",

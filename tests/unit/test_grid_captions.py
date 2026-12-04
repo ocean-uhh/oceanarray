@@ -469,6 +469,7 @@ def test_sigma_contours_skip_all_nan_limits(stack, caplog):
         assert sigma0_contours((np.nan, np.nan), (2.0, 8.0), (lat, lon)) is None
     assert "σθ contours not drawn" in caplog.text
     assert draw_sigma0_contours(None, None) is None
+    assert sigma0_contours(None, None, None) is None
 
 
 def test_every_sigma_contour_keeps_a_label_under_the_report_style(stack):

@@ -894,6 +894,7 @@ def var_color(var: str) -> str:
 _MOVED = {
     "vlabel": lambda: importlib.import_module("oceanarray.config.labels")._vlabel,
     "vunit": lambda: importlib.import_module("oceanarray.config.labels").registry_unit,
+    # config sits below plotters, so it cannot read COLORBAR_PERCENTILES: same values.
     "COLORBAR_PLOW": lambda: 5,
     "COLORBAR_PHIGH": lambda: 95,
 }

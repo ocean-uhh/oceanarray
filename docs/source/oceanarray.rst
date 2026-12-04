@@ -645,7 +645,7 @@ Power spectra and rotary spectrum figures.
 
 ts
 ^^
-T-S scatter and density-coloured scatter figures.
+T-S scatter and density-colored scatter figures.
 
 .. automodule:: oceanarray.plotters.ts
    :members:
