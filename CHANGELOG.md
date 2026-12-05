@@ -28,6 +28,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Changed
 
+- Public path arguments accept any `os.PathLike` (#NNN).
 - Velocity sections (ADCP, grid, site) use `RdBu_r`, one ± limit at the 2nd/98th percentile; every site-section colorbar (velocity, temperature, salinity, anomaly) shows end arrows only where its data pass its limits (#193).
 - Direction scales (current direction colorbars, heading axes) tick on a compass step of 10, 30, 45, 90 or 180° (`plotters.ticks.direction_ticks`); round ticks come from `plotters.ticks.nice_ticks`, which replaces `nice_colorbar_ticks` (#193).
 - One T-S figure, `plotters.ts.fig_ts_diagram`, for the instrument and stack pages; flagged values stay marked (suspect ones now on the O₂ panel) and a no-pressure file is drawn in one color (#191).
@@ -61,6 +62,11 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Deprecated
 
+- `oa.report` and `oceanarray report` page switches are `include_*` (#NNN).
+- `data=` is `ds=` or `values=`; `lat=` is `latitude=` (#NNN).
+- Path keywords are `out_path=`, `out_dir=`, `path=` or `proc_dir=` (#NNN).
+- Abbreviated keywords are spelled out (`serials=`, `instrument_type=`, `dt_seconds=`) (#NNN).
+- Functions named for what they return: `resolve_hab`, `*_text`, `flag_translation`, `read_nortek_csv` (#NNN).
 - The T-S figure functions are renamed `draw_ts_*` to `fig_ts_*` (and `plotters.site.draw_site_ts` to `plotters.ts.fig_ts_profiles`); the old names warn until 0.8.0 (#191).
 - `plotters.ts.sigma0_contours`, `draw_sigma0_contours`, `sigma_contour_levels` and `SIGMA_LABEL_*` (now in `ts_panels`) and `config.parameters.COLORBAR_PLOW`/`PHIGH` warn until 0.8.0 (#187).
 - `colorbar_norm`, `nice_colorbar_bounds`, `nice_colorbar_ticks` and `unit_colorbar` warn when imported from `plotters.primitives`; import them from `plotters.colorbars` (#187).

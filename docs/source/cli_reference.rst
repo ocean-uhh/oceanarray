@@ -259,9 +259,9 @@ Summary and per-instrument pages:
 
 .. code-block:: bash
 
-   oceanarray report dsG3_1_2026 --raw-dir /data/raw --proc-dir /data/proc --instruments
+   oceanarray report dsG3_1_2026 --raw-dir /data/raw --proc-dir /data/proc --include-instruments
 
-All report types (equivalent to ``--stack --grid --instruments --pdf``):
+All report types (equivalent to ``--include-stack --include-grid --include-instruments --pdf``):
 
 .. code-block:: bash
 

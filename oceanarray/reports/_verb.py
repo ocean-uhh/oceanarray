@@ -22,11 +22,11 @@ def report(
     paths: Paths | None = None,
     *,
     breadcrumb: Iterable[tuple[str, str | None]] | None = None,
-    instruments: bool = True,
-    stack: bool = True,
-    grid: bool = True,
+    include_instruments: bool | None = None,
+    include_stack: bool | None = None,
+    include_grid: bool | None = None,
     serials: Iterable[str] | None = None,
-    sig_level: Iterable[float] | None = None,
+    sigma_levels: Iterable[float] | None = None,
     pdf: bool = False,
     force: bool = False,
     skip_existing: bool = False,
@@ -39,6 +39,10 @@ def report(
     out_dir: PathLike | None = None,
     report_dir: PathLike | None = None,
     pdf_dir: PathLike | None = None,
+    instruments: bool | None = None,
+    stack: bool | None = None,
+    grid: bool | None = None,
+    sig_level: Iterable[float] | None = None,
 ) -> Path:
     """Build a mooring's report pages and return the path of its summary page.
 
@@ -54,11 +58,11 @@ def report(
     breadcrumb : iterable of (str, str or None), optional
         Ancestor crumbs ``[(text, href), ...]`` (hrefs relative to the report directory)
         shown before each page's own position.
-    instruments, stack, grid : bool, optional
-        Also build these pages.
+    include_instruments, include_stack, include_grid : bool, optional
+        Also build these pages (default True).
     serials : iterable of str or None, optional
         Instrument pages for these serials only.
-    sig_level : iterable of float or None, optional
+    sigma_levels : iterable of float or None, optional
         σ₀ targets of the grid page's isopycnal panels (default
         :data:`~oceanarray.config.parameters.SIGMA_GRID`).
     pdf : bool, optional
@@ -76,6 +80,9 @@ def report(
         Deprecated name of *mooring_path*; removed in 0.8.0.
     mooring_dir, proc_dir, raw_dir, out_dir, report_dir, pdf_dir : os.PathLike, optional
         Deprecated folders, used when *paths* is not given; removed in 0.8.0.
+    instruments, stack, grid, sig_level : optional
+        Deprecated names of *include_instruments*, *include_stack*, *include_grid*
+        and *sigma_levels*; removed in 0.8.0.
 
     Returns
     -------
@@ -106,6 +113,17 @@ def report(
 
     if kind not in (None, "mooring", "array", "recovery"):
         raise ValueError(f"kind={kind!r}: expected 'mooring', 'array' or 'recovery'")
+    include = {}
+    for page, new, old in (
+        ("instruments", include_instruments, instruments),
+        ("stack", include_stack, stack),
+        ("grid", include_grid, grid),
+    ):
+        key = f"oceanarray.report({page}=)"
+        include[page] = _deprecated.resolve_keyword(key, new, old) is not False
+    sigma_levels = _deprecated.resolve_keyword(
+        "oceanarray.report(sig_level=)", sigma_levels, sig_level
+    )
     renamed = "oceanarray.report(mooring=)"
     first = _deprecated.resolve_keyword(
         renamed, mooring_path, mooring, required="mooring_path", quiet=True
@@ -149,18 +167,18 @@ def report(
     except MooringError:
         raw_folder = None  # the instrument pages then name no raw files
     serial_list = _as_serial_list(serials)
-    with _sigma_grid(sig_level):
+    with _sigma_grid(sigma_levels):
         logger.status("section", f"Report: {name}")
         page = MooringReport(proc_dir=str(moor_dir.parent)).generate(
             name,
             force=force,
             skip_existing=skip_existing,
-            outdir=str(pages),
+            out_dir=pages,
             breadcrumb=list(breadcrumb) if breadcrumb is not None else None,
             serials=serial_list,
-            instruments=instruments or serial_list is not None,
-            grid=grid,
-            stack=stack,
+            instruments=include["instruments"] or serial_list is not None,
+            grid=include["grid"],
+            stack=include["stack"],
             # A loaded mooring YAML may differ from the file on disk, so it is
             # passed on (and rebuilds the summary); a path is read from disk.
             mooring_dict=mooring_dict if given_dict else None,
@@ -418,9 +436,9 @@ def _resolve_description_file(
 
 
 @contextlib.contextmanager
-def _sigma_grid(sig_level: Iterable[float] | None) -> Iterator[None]:
-    """Use *sig_level* as the grid page's σ₀ targets for the block, then restore them."""
-    if sig_level is None:
+def _sigma_grid(sigma_levels: Iterable[float] | None) -> Iterator[None]:
+    """Use *sigma_levels* as the grid page's σ₀ targets for the block, then restore them."""
+    if sigma_levels is None:
         yield
         return
     import numpy as np
@@ -428,7 +446,7 @@ def _sigma_grid(sig_level: Iterable[float] | None) -> Iterator[None]:
     from oceanarray.config import parameters as params
 
     saved = params.SIGMA_GRID.copy()
-    params.SIGMA_GRID = np.array(sorted(sig_level))
+    params.SIGMA_GRID = np.array(sorted(sigma_levels))
     try:
         yield
     finally:
@@ -441,7 +459,7 @@ def _combine_pdf(name: str, html_dir: Path, pdf_path: Path) -> Path:
 
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        pdf_path = combine_mooring_pdf(html_dir, name, output_path=pdf_path)
+        pdf_path = combine_mooring_pdf(html_dir, name, out_path=pdf_path)
     except (ImportError, FileNotFoundError) as exc:
         raise MooringError(f"{name}: no PDF — {exc}") from exc
     logger.status("file", str(pdf_path))

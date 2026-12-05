@@ -8,16 +8,20 @@ from typing import Any
 import xarray as xr
 from pandas import DataFrame
 
+from oceanarray import _deprecated
+
 _Data = str | xr.Dataset
 
 
-def variables(data: _Data) -> Any:
-    """Return a styled table of the variables in *data*.
+def variables(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
+    """Return a styled table of the variables in *ds*.
 
     Parameters
     ----------
-    data : str or xarray.Dataset
+    ds : str or xarray.Dataset
         A path to a netCDF file, or an xarray Dataset.
+    data : str or xarray.Dataset, optional
+        Deprecated name of *ds*; removed in 0.8.0.
 
     Returns
     -------
@@ -26,12 +30,15 @@ def variables(data: _Data) -> Any:
         ``standard_name``, and ``dtype``, indexed by variable name.
 
     """
-    if isinstance(data, str):
-        print(f"information is based on file: {data}")
-        dataset = xr.open_dataset(data)
-    elif isinstance(data, xr.Dataset):
+    ds = _deprecated.resolve_keyword(
+        "oceanarray.inspect.variables(data=)", ds, data, required="ds"
+    )
+    if isinstance(ds, str):
+        print(f"information is based on file: {ds}")
+        dataset = xr.open_dataset(ds)
+    elif isinstance(ds, xr.Dataset):
         print("information is based on xarray Dataset")
-        dataset = data
+        dataset = ds
     else:
         raise TypeError("Input data must be a file path (str) or an xarray Dataset")
 
@@ -50,7 +57,7 @@ def variables(data: _Data) -> Any:
             }
     finally:
         # Close only a dataset we opened here, never the caller's.
-        if isinstance(data, str):
+        if isinstance(ds, str):
             dataset.close()
 
     columns = ["dims", "name", "units", "comment", "standard_name", "dtype"]
@@ -68,13 +75,15 @@ def variables(data: _Data) -> Any:
     )
 
 
-def attributes(data: _Data) -> Any:
-    """Return a table of the global attributes of *data*.
+def attributes(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
+    """Return a table of the global attributes of *ds*.
 
     Parameters
     ----------
-    data : str or xarray.Dataset
+    ds : str or xarray.Dataset
         A path to a netCDF file, or an xarray Dataset.
+    data : str or xarray.Dataset, optional
+        Deprecated name of *ds*; removed in 0.8.0.
 
     Returns
     -------
@@ -82,12 +91,15 @@ def attributes(data: _Data) -> Any:
         A table with columns ``Attribute``, ``Value``, and ``DType``.
 
     """
-    if isinstance(data, str):
-        print(f"information is based on file: {data}")
-        dataset = xr.open_dataset(data)
-    elif isinstance(data, xr.Dataset):
+    ds = _deprecated.resolve_keyword(
+        "oceanarray.inspect.attributes(data=)", ds, data, required="ds"
+    )
+    if isinstance(ds, str):
+        print(f"information is based on file: {ds}")
+        dataset = xr.open_dataset(ds)
+    elif isinstance(ds, xr.Dataset):
         print("information is based on xarray Dataset")
-        dataset = data
+        dataset = ds
     else:
         raise TypeError("Input data must be a file path (str) or an xarray Dataset")
 
@@ -102,7 +114,7 @@ def attributes(data: _Data) -> Any:
             }
     finally:
         # Close only a dataset we opened here, never the caller's.
-        if isinstance(data, str):
+        if isinstance(ds, str):
             dataset.close()
 
     return DataFrame(info).T
