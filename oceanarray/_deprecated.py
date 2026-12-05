@@ -319,9 +319,11 @@ RENAMED_NEXT: dict[str, str] = {
     ),
     "oceanarray.plotters.ts.draw_ts_by_deployment": "oceanarray.plotters.ts.fig_ts_by_deployment",
     "oceanarray.plotters.ts.draw_ts_points_by_deployment": (
-        "oceanarray.plotters.ts.fig_ts_points_by_deployment"
+        "oceanarray.plotters.ts.fig_ts_by_deployment(show='points')"
     ),
-    "oceanarray.plotters.ts.draw_ts_medians": "oceanarray.plotters.ts.fig_ts_medians",
+    "oceanarray.plotters.ts.draw_ts_medians": (
+        "oceanarray.plotters.ts.fig_ts_by_deployment(show='medians')"
+    ),
     "oceanarray.plotters.site.draw_site_ts": "oceanarray.plotters.ts.fig_ts_profiles",
     "oceanarray.plotters.draw_ts_diagram": (
         "oceanarray.plotters.fig_ts_diagram on the opened file, flag_sources= to mark flags"

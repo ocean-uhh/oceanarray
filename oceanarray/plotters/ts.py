@@ -289,7 +289,7 @@ def fig_ts_diagram(
         if "oxygen_saturation_pct" in ds.data_vars
         else None
     )
-    oxygen = sat is not None and bool(np.isfinite(sat).any())
+    oxygen = sat is not None and bool(np.isfinite(sat[shown]).any())
 
     # The count colorbar's label ("log10(count)") is wider than the standard reserve.
     fig, axes, caxes = ts_axes(width_in, 3 if oxygen else 2, cbar_txt_in=0.42)
@@ -599,28 +599,53 @@ def _deployment_handles(names: list[str], used: Iterable[int], **style: Any) -> 
 def fig_ts_by_deployment(
     ds: xr.Dataset,
     *,
+    show: str = "outlines",
     width_in: float = report_tokens.W_HALF,
     derived: DerivedFields | None = None,
     record: dict | None = None,
 ) -> plt.Figure | None:
-    """T-S of a concatenated stack: an outline and a median per level and deployment, masked.
+    """T-S of a concatenated stack, by deployment, masked.
 
     Parameters
     ----------
     ds : xr.Dataset
         Concatenated stack with ``cell_deployment`` and ``deployment_name``.
+    show : {"outlines", "points", "medians"}, optional
+        ``"outlines"``: an outline and a median per level and deployment;
+        ``"points"``: the thinned T-S points, a color per deployment;
+        ``"medians"``: the level medians with interquartile whiskers.
     width_in : float, optional
         Figure width (inches).
     derived : DerivedFields or None, optional
         The page's position and θ; read from *ds* when not given.
     record : dict or None, optional
-        Filled with ``levels``, ``outlines``, ``sigma_interval``.
+        Filled with ``sigma_interval`` (``"outlines"`` also sets ``levels``, ``outlines``).
 
     Returns
     -------
     plt.Figure or None
         None when no level has enough data.
     """
+    builders = {"outlines": _by_outlines, "points": _by_points, "medians": _by_medians}
+    if show not in builders:
+        raise ValueError(
+            f"show must be 'outlines', 'points' or 'medians', not {show!r}"
+        )
+    got = _concat_ts(ds, derived)
+    if got is None:
+        return None
+    return builders[show](ds, got, derived, width_in=width_in, record=record)
+
+
+def _by_outlines(
+    ds: xr.Dataset,
+    got: tuple,
+    derived: DerivedFields | None,
+    *,
+    width_in: float,
+    record: dict | None,
+) -> plt.Figure | None:
+    """Draw an outline and a median per level and deployment."""
     from .helpers import (
         deployment_color,
         deployment_line,
@@ -628,9 +653,6 @@ def fig_ts_by_deployment(
         legend_below,
     )
 
-    got = _concat_ts(ds, derived)
-    if got is None:
-        return None
     S, T, sigma0, t_label, names, cell_dep = got
     P = (
         ds["pressure"].values.astype(float)
@@ -712,36 +734,17 @@ def fig_ts_by_deployment(
     return fig
 
 
-def fig_ts_points_by_deployment(
+def _by_points(
     ds: xr.Dataset,
+    got: tuple,
+    derived: DerivedFields | None,
     *,
-    width_in: float = report_tokens.W_HALF,
-    derived: DerivedFields | None = None,
-    record: dict | None = None,
+    width_in: float,
+    record: dict | None,
 ) -> plt.Figure | None:
-    """T-S points of a concatenated stack, a color per deployment, thinned and masked.
-
-    Parameters
-    ----------
-    ds : xr.Dataset
-        Concatenated stack with ``cell_deployment`` and ``deployment_name``.
-    width_in : float, optional
-        Figure width (inches).
-    derived : DerivedFields or None, optional
-        The page's position and θ; read from *ds* when not given.
-    record : dict or None, optional
-        Filled with ``sigma_interval``.
-
-    Returns
-    -------
-    plt.Figure or None
-        None with no value left.
-    """
+    """Draw the thinned T-S points, a color per deployment."""
     from .helpers import deployment_color, deployment_marker, legend_below
 
-    got = _concat_ts(ds, derived)
-    if got is None:
-        return None
     S, T, sigma0, t_label, names, cell_dep = got
     n_dep = len(names)
     rng = np.random.default_rng(TS_POINTS_SEED)
@@ -791,38 +794,19 @@ def fig_ts_points_by_deployment(
     return fig
 
 
-def fig_ts_medians(
+def _by_medians(
     ds: xr.Dataset,
+    got: tuple,
+    derived: DerivedFields | None,
     *,
-    width_in: float = report_tokens.W_HALF,
-    derived: DerivedFields | None = None,
-    record: dict | None = None,
+    width_in: float,
+    record: dict | None,
 ) -> plt.Figure | None:
-    """Median T-S of each level and deployment with interquartile whiskers, masked.
-
-    Parameters
-    ----------
-    ds : xr.Dataset
-        Concatenated stack with ``cell_deployment`` and ``deployment_name``.
-    width_in : float, optional
-        Figure width (inches).
-    derived : DerivedFields or None, optional
-        The page's position and θ; read from *ds* when not given.
-    record : dict or None, optional
-        Filled with ``sigma_interval``.
-
-    Returns
-    -------
-    plt.Figure or None
-        None when no level has both temperature and salinity.
-    """
+    """Draw the level medians with interquartile whiskers."""
     from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 
     from .helpers import deployment_color, deployment_marker
 
-    got = _concat_ts(ds, derived)
-    if got is None:
-        return None
     S, T, sigma0, t_label, names, cell_dep = got
     n_dep = len(names)
     rows = []
@@ -1065,6 +1049,11 @@ def _draw_grid_ts_diagram(
     return None if fig is None else (fig, bounds)
 
 
+#: The released by-deployment names select `fig_ts_by_deployment`'s `show=`.
+_draw_ts_points_by_deployment = functools.partial(fig_ts_by_deployment, show="points")
+_draw_ts_medians = functools.partial(fig_ts_by_deployment, show="medians")
+
+
 #: Released names now private, moved or renamed: each still imports, warning, until 0.8.0.
 __getattr__ = _deprecated.moved_names(
     __name__,
@@ -1076,8 +1065,8 @@ __getattr__ = _deprecated.moved_names(
         "draw_stack_ts_diagram": lambda: fig_ts_diagram,
         "draw_grid_ts_diagram": lambda: _draw_grid_ts_diagram,
         "draw_ts_by_deployment": lambda: fig_ts_by_deployment,
-        "draw_ts_points_by_deployment": lambda: fig_ts_points_by_deployment,
-        "draw_ts_medians": lambda: fig_ts_medians,
+        "draw_ts_points_by_deployment": lambda: _draw_ts_points_by_deployment,
+        "draw_ts_medians": lambda: _draw_ts_medians,
     },
     moved=dict.fromkeys(
         (

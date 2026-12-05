@@ -421,7 +421,7 @@ from ``plot_<what>`` panels and ``draw_<what>`` elements (section 5). Figure
 functions written before this rule are still named ``draw_<what>``; each family is
 renamed when it moves onto panels. T-S has moved: ``plotters/ts.py`` holds
 ``fig_ts_diagram`` (instrument and stack pages), ``fig_ts_heatmap`` (grid),
-``fig_ts_by_deployment``, ``fig_ts_points_by_deployment``, ``fig_ts_medians`` and
+``fig_ts_by_deployment`` (``show=`` picks outlines, points or medians) and
 ``fig_ts_profiles`` (site pages), each drawn on ``ts_axes`` from the panels and
 elements of ``plotters/ts_panels.py``. A difference between two pages is an argument
 of the figure function (``flag_sources=``, ``full_range=``), never of a panel. The
@@ -914,7 +914,7 @@ The rest:
        - ``mooring.check``
      * - a figure
        - ``fig_<what>(…)``, returning ``Figure | None``
-       - ``fig_ts_medians``
+       - ``fig_ts_diagram``
      * - one complete panel
        - ``plot_<what>(ax, x, y, …)``, returning the mappable or ``None``
        - ``plot_ts_scatter``

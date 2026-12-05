@@ -103,12 +103,6 @@ def test_the_heatmap_puts_its_bounds_in_record():
     [
         ("oceanarray.plotters.ts", "draw_stack_ts_diagram", "fig_ts_diagram"),
         ("oceanarray.plotters.ts", "draw_ts_by_deployment", "fig_ts_by_deployment"),
-        (
-            "oceanarray.plotters.ts",
-            "draw_ts_points_by_deployment",
-            "fig_ts_points_by_deployment",
-        ),
-        ("oceanarray.plotters.ts", "draw_ts_medians", "fig_ts_medians"),
         ("oceanarray.plotters.site", "draw_site_ts", "fig_ts_profiles"),
         ("oceanarray.plotters", "draw_stack_ts_diagram", "fig_ts_diagram"),
     ],

@@ -199,9 +199,9 @@ values. ``fig_ts_heatmap`` returns the figure alone and puts the bounds that
    * - ``oceanarray.plotters.ts.draw_ts_by_deployment``
      - ``oceanarray.plotters.ts.fig_ts_by_deployment``
    * - ``oceanarray.plotters.ts.draw_ts_points_by_deployment``
-     - ``oceanarray.plotters.ts.fig_ts_points_by_deployment``
+     - ``oceanarray.plotters.ts.fig_ts_by_deployment(show='points')``
    * - ``oceanarray.plotters.ts.draw_ts_medians``
-     - ``oceanarray.plotters.ts.fig_ts_medians``
+     - ``oceanarray.plotters.ts.fig_ts_by_deployment(show='medians')``
    * - ``oceanarray.plotters.site.draw_site_ts``
      - ``oceanarray.plotters.ts.fig_ts_profiles``
    * - ``oceanarray.plotters.draw_ts_diagram``

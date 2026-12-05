@@ -217,11 +217,26 @@ def test_ts_points_are_thinned_the_same_way_each_time(flmb_site, monkeypatch):
             ]
         )
 
-    first, second = (ts.fig_ts_points_by_deployment(ds) for _ in range(2))
+    first, second = (ts.fig_ts_by_deployment(ds, show="points") for _ in range(2))
     a, b = drawn(first), drawn(second)
     assert len(a) <= 200 * ds["deployment_name"].size
     np.testing.assert_array_equal(a, b)
     plt.close("all")
+
+
+def test_the_deprecated_by_deployment_names_still_draw(flmb_site):
+    """draw_ts_points_by_deployment and draw_ts_medians warn and draw through fig_ts_by_deployment."""
+    from oceanarray.plotters import ts
+
+    ds = flmb_site.assign(
+        cell_deployment=(("time", "N_DEPTHS"), cell_deployment(flmb_site))
+    )
+    for old in ("draw_ts_points_by_deployment", "draw_ts_medians"):
+        with pytest.warns(DeprecationWarning):
+            fn = getattr(ts, old)
+        fig = fn(ds)
+        assert fig is not None
+        plt.close(fig)
 
 
 def test_a_level_filled_part_of_the_time_has_no_median(flmb_site):
