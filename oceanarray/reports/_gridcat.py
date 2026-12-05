@@ -336,6 +336,7 @@ def _figures(  # noqa: C901
             "units": vel_unit,
             "cmap": section_cmap("east_velocity"),
             "limit": limit,
+            "arrows": True,
             "instruments": instruments(v),
         }
         for v, title in velocity

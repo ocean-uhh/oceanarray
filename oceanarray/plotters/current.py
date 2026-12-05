@@ -26,6 +26,7 @@ from oceanarray.physics import flow_direction, speed_direction
 from oceanarray.pipeline import masking
 from oceanarray.plotters import helpers
 from oceanarray.plotters.colorbars import (
+    colorbar_extend,
     colorbar_norm,
     nice_colorbar_bounds,
     unit_colorbar,
@@ -34,6 +35,7 @@ from oceanarray.plotters.helpers import (
     _rose_ax,
     _velocity_panel_style,
     grid_despine,
+    symmetric_limit,
     tukey_smooth,
 )
 from oceanarray.plotters.primitives import (
@@ -1134,12 +1136,14 @@ def draw_adcp_velocity(  # noqa: C901
 ) -> plt.Figure | None:
     """Draw an ADCP's stage-3 velocities as stacked time × range panels, for its instrument page.
 
-    One panel per variable present: east, north, up and error velocity (``Spectral_r``,
-    symmetric at ``±max(|p2|, |p98|)`` of the ENU velocities), ``current_speed`` (``plasma``,
-    0 to p98), ``current_direction`` (``hsv``, degrees toward which the water flows,
-    clockwise from true north) and ``bin_pressure`` (``viridis``). Bins whose ``seabed_qc``
-    the ``mask_flags`` rule hides are masked. Range runs from 0 to the far edge of the last bin with
-    data, inverted for a downward-looking ADCP.
+    One panel per variable present: east, north, up and error velocity (``RdBu_r``,
+    symmetric at :func:`~oceanarray.plotters.helpers.symmetric_limit` of them all),
+    ``current_speed`` (``plasma``, 0 to p98), ``current_direction`` (``twilight``,
+    degrees toward which the water flows, clockwise from true north) and
+    ``bin_pressure`` (``PuRd``). Arrows mark the velocity and speed colorbar ends
+    the values pass. Bins whose ``seabed_qc`` the ``mask_flags`` rule hides are
+    masked. Range runs from 0 to the far edge of the last bin with data, inverted
+    for a downward-looking ADCP.
 
     Parameters
     ----------
@@ -1237,30 +1241,11 @@ def draw_adcp_velocity(  # noqa: C901
         if range_coord is None:
             return None
 
-        # Shared diverging bound from all ENU components (2nd/98th pctile magnitude)
-        # Passed to _velocity_panel_style for div panels; seq/cyc panels compute
-        # their own bounds inside the helper from the per-panel finite values.
-        div_list = [
-            arrays[v].ravel()
-            if isinstance(arrays[v], np.ndarray)
-            else arrays[v].values.ravel()
-            for v, _, pt in present
-            if pt == "div"
-        ]
-        if div_list:
-            div_vals = np.concatenate(div_list)
-            finite_div = div_vals[np.isfinite(div_vals)]
-            abs_max = (
-                max(
-                    abs(float(np.percentile(finite_div, 2))),
-                    abs(float(np.percentile(finite_div, 98))),
-                    1e-4,
-                )
-                if len(finite_div)
-                else 1.0
-            )
-        else:
-            abs_max = 1.0
+        # One symmetric limit for all the velocity components; speed, direction and
+        # bin pressure take their own in _velocity_panel_style.
+        abs_max = symmetric_limit(
+            *(np.asarray(arrays[v]) for v, _, pt in present if pt == "div")
+        )
 
         orientation = ds.attrs.get("orientation_yaml") or ds.attrs.get(
             "orientation_instrument"
@@ -1297,7 +1282,7 @@ def draw_adcp_velocity(  # noqa: C901
         if len(range_coord) > 1:
             range_max += 0.5 * float(np.nanmedian(np.abs(np.diff(range_coord))))
 
-        for ax, (var, label, _pt) in zip(axes[:, 0], present, strict=False):
+        for ax, (var, label, pt) in zip(axes[:, 0], present, strict=False):
             raw = arrays[var]
             data2d = raw if isinstance(raw, np.ndarray) else raw.values
             # Ensure (time, N_BINS) then transpose to (N_BINS, time) for pcolormesh
@@ -1308,10 +1293,18 @@ def draw_adcp_velocity(  # noqa: C901
             fv = data2d.ravel()
             fv = fv[np.isfinite(fv)]
             bounds, norm, cmap, cb_label = _velocity_panel_style(var, fv, abs_max)
+            # Arrows on the ends the velocity or speed passes.
+            extend = (
+                colorbar_extend(fv, bounds[0], bounds[-1])
+                if pt == "div" or var == "current_speed"
+                else "neither"
+            )
+            if extend != "neither":
+                norm = mcolors.BoundaryNorm(bounds, ncolors=256, extend=extend)
             pc = ax.pcolormesh(
                 time, range_coord, data2d, shading="nearest", cmap=cmap, norm=norm
             )
-            cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=bounds[::2])
+            cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=bounds[::2], extend=extend)
             cb.set_label(cb_label)
             ax.set_ylabel(ylabel)
             plot_title(ax, label)

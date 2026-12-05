@@ -460,6 +460,10 @@ SITE_SIGMA2_LEVELS: tuple[float, ...] = (36.9, 37.0, 37.1)
 #: reverses evenly, 1 for flow that never turns) must reach this.
 ROTATION_STEADINESS_MIN: float = 0.3
 
+#: The symmetric color limit of every velocity figure: ± the larger magnitude of
+#: these low and high percentiles of the values (the range of the T-S colors).
+VELOCITY_PERCENTILES: tuple[float, float] = (2.0, 98.0)
+
 #: The default pressure range of a site grid: from this low percentile of the
 #: shallowest depth's pressure to this high percentile of the deepest depth's.
 SITE_GRID_PERCENTILES: tuple[float, float] = (5.0, 95.0)
