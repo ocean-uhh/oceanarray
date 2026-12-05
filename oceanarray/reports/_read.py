@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from oceanarray import paths
+from oceanarray.mask_flags import MaskFlags, resolve_stack_mask_flags
 from oceanarray.pipeline import masking
 from oceanarray.pipeline.dataset import time_step_seconds
 
@@ -279,6 +280,17 @@ _PRIMARY_VARS = [
 ]
 
 
+def _report_mask_flags(mooring_dict: dict[str, Any]) -> MaskFlags | None:
+    """Return the mooring's stack mask flags, or None (each file's own) when they are invalid."""
+    try:
+        return resolve_stack_mask_flags(mooring_dict)
+    except ValueError as exc:
+        log.warning(
+            f"{mooring_dict.get('name', 'mooring')}: {exc}; pages use each file's own"
+        )
+        return None
+
+
 def _read_instrument_info(
     proc_dir: Path,
     instrument_type: str,
@@ -289,8 +301,8 @@ def _read_instrument_info(
 ) -> dict[str, Any]:
     """Read record statistics from the best available processed NetCDF file.
 
-    The pressure range leaves out what *rule* hides: the mooring's
-    ``mask_rules.stack_rule``, like the figures; None for the rule the file records,
+    The pressure range leaves out what *rule* hides: the mooring's mask flags
+    (:func:`_report_mask_flags`), like the figures; None for those the file records,
     else the default.
     """
     base = proc_dir / instrument_type / f"{mooring}_{serial}"

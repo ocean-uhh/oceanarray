@@ -131,7 +131,7 @@ RENAMED: dict[str, str] = {
     "oceanarray.config.parameters.vunit": "oceanarray.config.labels.registry_unit",
     "oceanarray.config.unit_tables.var_unit_label": "oceanarray.config.labels.variable_unit_text",
     "oceanarray.plotters.helpers.masked": "oceanarray.pipeline.masking.masked",
-    "oceanarray.plotters.helpers.ruled": "oceanarray.mask_rules.STACK_ATTR in ds.attrs",
+    "oceanarray.plotters.helpers.ruled": "oceanarray.mask_flags.STACK_ATTR in ds.attrs",
     "oceanarray.pipeline.read_mooring.header_attrs(cfg=)": "the mooring_dict= keyword",
     "oceanarray.pipeline.stack.mooring_attrs(mooring_config=)": (
         "the mooring_dict= keyword"
@@ -146,7 +146,7 @@ RENAMED: dict[str, str] = {
     "oceanarray.pipeline.stack.people_source_sha256(mooring=)": (
         "the mooring_dict= keyword"
     ),
-    "oceanarray.mask_rules.stack_rule(mooring=)": "the mooring_dict= keyword",
+    "oceanarray.mask_flags.resolve_stack_mask_flags(mooring=)": "the mooring_dict= keyword",
     "oceanarray.mooring.catalog.lookup(mooring=)": "the mooring_dict= keyword",
     "oceanarray.mooring.catalog.catalog_sha256(mooring=)": "the mooring_dict= keyword",
     "oceanarray.mooring.instruments.instrument_entries(mooring=)": (

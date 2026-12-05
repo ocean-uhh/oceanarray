@@ -14,7 +14,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 - Public `oceanarray.paths.PathLike` type alias (`str | os.PathLike[str]`) for a path argument (#192).
 - `plotters.colorbars` holds the colorbar helpers (`colorbar_norm`, `nice_colorbar_bounds`, `nice_colorbar_ticks`, `unit_colorbar`); `colorbar_norm(percentiles=)` sets the data percentiles (#187).
 - Developer guide: `fig_`, `plot_` and `draw_` names for figures, panels and elements, and the argument names of panel functions (#187).
-- The API page lists `oa.concat` and the public modules several subpackages import (`pipeline.concat`, `mask_rules`, `pipeline.sensors`, `provenance`, …) (#180).
+- The API page lists `oa.concat` and the public modules several subpackages import (`pipeline.concat`, `mask_flags`, `pipeline.sensors`, `provenance`, …) (#180).
 - Developer guide: the one or two things a function works on are positional, options keyword-only; plain values over classes (#180).
 - The CLI takes a `*.paths.yaml` right after the command (`process`, `run`, `report`, `export`, `validate`): moorings by name, folders from the file, a folder flag beating the file (#179).
 - `oceanarray run PATHS --array X.array.yaml` and `--all` run each mooring of the array, or every mooring YAML in `yaml_dir` (#179).
@@ -28,6 +28,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Changed
 
+- `oceanarray.mask_rules` is `oceanarray.mask_flags`, its names renamed to match (#NNN).
 - Public path arguments accept any `os.PathLike` (#195).
 - Velocity sections (ADCP, grid, site) use `RdBu_r`, one ± limit at the 2nd/98th percentile; every site-section colorbar (velocity, temperature, salinity, anomaly) shows end arrows only where its data pass its limits (#193).
 - Direction scales (current direction colorbars, heading axes) tick on a compass step of 10, 30, 45, 90 or 180° (`plotters.ticks.direction_ticks`); round ticks come from `plotters.ticks.nice_ticks`, which replaces `nice_colorbar_ticks` (#193).
@@ -82,12 +83,13 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 - `apply_adcp_seabed_qc(fail_margin_m=)` and `apply_adcp_surface_qc(suspect_margin_m=)` warn until 0.8.0 and are ignored: the side-lobe zone follows from the beam angle and cell size (#177).
 - The verbs' folder keywords (`raw_dir=`, `mooring_dir=`, `out_dir=`, ...), a folder or dict for the YAML, `mooring=` and calls without `paths` warn until 0.8.0; same files as before.
 - `paths.mooring_proc_dir`, `raw_mooring_dir`, `resolve_report_dir`, `resolve_pdf_path`, `require_current_layout`'s `proc_root=`/`mooring=` and the file-name functions' old arguments warn until 0.8.0.
-- `plotters.helpers.masked` and `ruled`, removed without a warning, are back as aliases that warn until 0.8.0: use `pipeline.masking.masked` and `mask_rules.STACK_ATTR in ds.attrs`.
+- `plotters.helpers.masked` and `ruled`, removed without a warning, are back as aliases that warn until 0.8.0: use `pipeline.masking.masked` and `mask_flags.STACK_ATTR in ds.attrs`.
 - `report(kind=)` warns until 0.8.0: `kind="array"` is `report_array`, `kind="recovery"` is `recovery_table`, and a mooring's pages need no `kind=` (#176).
 - Thirty keywords renamed to say what they carry: the mooring YAML's path is `mooring_path=` (`mooring_paths=`), the array YAML's `array_path=` and its parsed form `array_dict=`, a loaded mooring YAML `mooring_dict=` (`mooring_dicts=`), anything `load` accepts `mooring=`; the old ones warn until 0.8.0. See the 0.7.0 migration page (#174).
 
 ### Fixed
 
+- An invalid `stack: mask_flags` no longer stops the deployment and instrument pages (#NNN).
 - An OceanSITES `HEADING` that carries the attributes of `PRES` loses the pressure `standard_name` and `long_name` along with its units, so a site stack with it grids (#188).
 - Instrument report: an analog channel stored as integers appears in the analog panel; only float channels were shown, so an integer `analog_input` was silently omitted (#186).
 - Figure labels and captions show the unit the data carry, not the registry's: an imported record in cm/s or turbidity in FTU no longer reads m/s or NTU (#185).

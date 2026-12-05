@@ -104,9 +104,9 @@ to ``from oceanarray.mooring.instruments import instrument_entries``.
 Names moved without an old path
 -------------------------------
 
-These names moved, unchanged, and no longer import from their old module; change
-the import, e.g. ``from oceanarray.pipeline.masking import stack_rule`` to
-``from oceanarray.mask_rules import stack_rule``.
+These names moved, some under a new name, and no longer import from their old
+module; change the import, e.g. ``from oceanarray.pipeline.masking import stack_rule`` to
+``from oceanarray.mask_flags import resolve_stack_mask_flags``.
 
 .. list-table::
    :header-rows: 1
@@ -117,7 +117,10 @@ the import, e.g. ``from oceanarray.pipeline.masking import stack_rule`` to
    * - ``oceanarray.pipeline.masking``: ``resolve_mask_flags``, ``stack_rule``,
        ``combine``, ``union``, ``to_json``, ``rule_words``, ``Rule``,
        ``STACK_ATTR``, ``FLAGGED_VARIABLES``, ``FLAG_SOURCES``
-     - ``oceanarray.mask_rules``
+     - ``oceanarray.mask_flags``: ``resolve_mask_flags``,
+       ``resolve_stack_mask_flags``, ``resolve_grid_mask_flags``,
+       ``add_mask_flags``, ``to_json``, ``mask_flags_text``, ``MaskFlags``,
+       ``STACK_ATTR``, ``FLAGGED_VARIABLES``, ``FLAG_SOURCES``
    * - ``oceanarray.pipeline.attribution``: ``check_people_block``,
        ``check_source_block``, ``PEOPLE_BLOCK_KEYS``, ``SOURCE_BLOCK_KEYS``
      - ``oceanarray.mooring.blocks``
@@ -126,8 +129,8 @@ the import, e.g. ``from oceanarray.pipeline.masking import stack_rule`` to
    * - ``oceanarray.provenance.changed_attr``
      - ``oceanarray.writers.dtypes.changed_attr``
 
-``rule_words`` also takes a new keyword-only ``table=`` (default ``False``, the
-old text).
+``rule_words`` is now ``mask_flags_text``, with a new keyword-only ``table=``
+(default ``False``, the old text).
 
 Labels take the unit from the data
 ----------------------------------
@@ -172,7 +175,7 @@ The two figure helpers still work, with a ``DeprecationWarning``, until 0.8.0.
    * - ``oceanarray.plotters.helpers.masked``
      - ``oceanarray.pipeline.masking.masked``
    * - ``oceanarray.plotters.helpers.ruled``
-     - ``oceanarray.mask_rules.STACK_ATTR in ds.attrs``
+     - ``oceanarray.mask_flags.STACK_ATTR in ds.attrs``
 
 ``masked(ds, var)`` now gives what ``oceanarray.pipeline.masking.masked`` gives,
 as the figures do: a file that records no ``mask_flags`` rule (an instrument file,
@@ -312,7 +315,7 @@ keyword still works, with a ``DeprecationWarning`` naming the new one, until
        ``oceanarray.stack(mooring=)``,
        ``oceanarray.pipeline.stack.stack_stale_reason(mooring=)``,
        ``oceanarray.pipeline.stack.people_source_sha256(mooring=)``,
-       ``oceanarray.mask_rules.stack_rule(mooring=)``,
+       ``oceanarray.mask_flags.resolve_stack_mask_flags(mooring=)``,
        ``oceanarray.mooring.catalog.lookup(mooring=)``,
        ``oceanarray.mooring.catalog.catalog_sha256(mooring=)``,
        ``oceanarray.mooring.instruments.instrument_entries(mooring=)``,

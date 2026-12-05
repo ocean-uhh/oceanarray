@@ -1,7 +1,8 @@
 """``mask_flags``: which flagged values are hidden from the pages and the grid.
 
-A value is left out when **either** its flag or the originator's mapped flag is in the rule;
-the stack records it as ``stack_mask_flags`` and the grid may only add flags (:mod:`oceanarray.mask_rules`).
+A value is left out when **either** its flag or the originator's mapped flag is in the mask
+flags; the stack records them as ``stack_mask_flags`` and the grid may only add flags
+(:mod:`oceanarray.mask_flags`).
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from collections.abc import Mapping
 import numpy as np
 import xarray as xr
 
-from oceanarray.mask_rules import (
+from oceanarray.mask_flags import (
     ADCP_VELOCITY_QC,
     VELOCITY_GROUP,
     flags_for,
@@ -39,7 +40,7 @@ def flagged(
     var : str
         The data variable.
     rule : Mapping
-        From :mod:`oceanarray.mask_rules`.
+        From :mod:`oceanarray.mask_flags`.
 
     Returns
     -------

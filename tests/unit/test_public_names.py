@@ -56,7 +56,7 @@ def test_the_attribution_module_warns_and_gives_the_private_helpers():
     from oceanarray.pipeline import _attribution, attribution
 
     with pytest.warns(DeprecationWarning, match="pipeline.attribution is deprecated"):
-        assert attribution.union is _attribution.union
+        assert attribution.union is _attribution.merge_people
 
 
 def test_old_validate_names_warn_and_point_to_check():
