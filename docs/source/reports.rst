@@ -52,8 +52,8 @@ Making them
 .. code-block:: bash
 
    oceanarray report MOORING --proc-dir $PROC                     # summary
-   oceanarray report MOORING --proc-dir $PROC --include-instruments --include-stack --include-grid
-   oceanarray report MOORING --proc-dir $PROC --include-instruments --only 16648
+   oceanarray report MOORING --proc-dir $PROC --pages instruments stack grid
+   oceanarray report MOORING --proc-dir $PROC --pages instruments --only 16648
    oceanarray report MOORING --proc-dir $PROC --all               # every page and the PDF
 
 A page reads the stage, stack and grid files; with no stage files its sections are

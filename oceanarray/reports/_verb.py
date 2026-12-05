@@ -13,6 +13,9 @@ from oceanarray.paths import PathLike, Paths
 
 Kind = Literal["mooring", "array", "recovery"]
 
+#: The pages :func:`report` builds besides the summary page.
+PAGES = ("instruments", "stack", "grid")
+
 #: The deprecation key of ``report(kind=)``.
 _KIND = "oceanarray.report(kind=)"
 
@@ -22,9 +25,7 @@ def report(
     paths: Paths | None = None,
     *,
     breadcrumb: Iterable[tuple[str, str | None]] | None = None,
-    include_instruments: bool | None = None,
-    include_stack: bool | None = None,
-    include_grid: bool | None = None,
+    pages: Iterable[str] | None = None,
     serials: Iterable[str] | None = None,
     sigma_levels: Iterable[float] | None = None,
     pdf: bool = False,
@@ -58,8 +59,9 @@ def report(
     breadcrumb : iterable of (str, str or None), optional
         Ancestor crumbs ``[(text, href), ...]`` (hrefs relative to the report directory)
         shown before each page's own position.
-    include_instruments, include_stack, include_grid : bool, optional
-        Also build these pages (default True).
+    pages : iterable of str or None, optional
+        Pages to build besides the summary page, from ``"instruments"``, ``"stack"``
+        and ``"grid"``; default all three.
     serials : iterable of str or None, optional
         Instrument pages for these serials only.
     sigma_levels : iterable of float or None, optional
@@ -80,9 +82,11 @@ def report(
         Deprecated name of *mooring_path*; removed in 0.8.0.
     mooring_dir, proc_dir, raw_dir, out_dir, report_dir, pdf_dir : os.PathLike, optional
         Deprecated folders, used when *paths* is not given; removed in 0.8.0.
-    instruments, stack, grid, sig_level : optional
-        Deprecated names of *include_instruments*, *include_stack*, *include_grid*
-        and *sigma_levels*; removed in 0.8.0.
+    instruments, stack, grid : bool, optional
+        Deprecated, removed in 0.8.0: ``True`` adds the page to *pages*, ``False``
+        leaves it out.
+    sig_level : iterable of float, optional
+        Deprecated name of *sigma_levels*; removed in 0.8.0.
 
     Returns
     -------
@@ -113,14 +117,7 @@ def report(
 
     if kind not in (None, "mooring", "array", "recovery"):
         raise ValueError(f"kind={kind!r}: expected 'mooring', 'array' or 'recovery'")
-    include = {}
-    for page, new, old in (
-        ("instruments", include_instruments, instruments),
-        ("stack", include_stack, stack),
-        ("grid", include_grid, grid),
-    ):
-        key = f"oceanarray.report({page}=)"
-        include[page] = _deprecated.resolve_keyword(key, new, old) is not False
+    include = _pages(pages, {"instruments": instruments, "stack": stack, "grid": grid})
     sigma_levels = _deprecated.resolve_keyword(
         "oceanarray.report(sig_level=)", sigma_levels, sig_level
     )
@@ -176,9 +173,9 @@ def report(
             out_dir=pages,
             breadcrumb=list(breadcrumb) if breadcrumb is not None else None,
             serials=serial_list,
-            instruments=include["instruments"] or serial_list is not None,
-            grid=include["grid"],
-            stack=include["stack"],
+            instruments="instruments" in include or serial_list is not None,
+            grid="grid" in include,
+            stack="stack" in include,
             # A loaded mooring YAML may differ from the file on disk, so it is
             # passed on (and rebuilds the summary); a path is read from disk.
             mooring_dict=mooring_dict if given_dict else None,
@@ -433,6 +430,24 @@ def _resolve_description_file(
         if len(found) == 1:
             return found[0]
     return moor_dir / f"{name}.mooring.yaml"
+
+
+def _pages(pages: Iterable[str] | None, old: Mapping[str, bool | None]) -> set[str]:
+    """Return the pages to build: *pages* (default all), then the deprecated switches in *old*."""
+    if isinstance(pages, str):
+        pages = [pages]
+    chosen = set(PAGES) if pages is None else set(pages)
+    unknown = chosen - set(PAGES)
+    if unknown:
+        raise ValueError(
+            f"pages={sorted(unknown)}: expected any of {', '.join(map(repr, PAGES))}"
+        )
+    for page, on in old.items():
+        if on is not None:
+            # Points at the caller of report.
+            _deprecated.warn(f"oceanarray.report({page}=)", stacklevel=4)
+            (chosen.add if on else chosen.discard)(page)
+    return chosen
 
 
 @contextlib.contextmanager

@@ -889,9 +889,7 @@ def test_grid_page_overflow_off_by_default_and_on_by_config(tmp_path, dune2_page
     report(
         yml,
         paths,
-        include_instruments=False,
-        include_stack=False,
-        include_grid=True,
+        pages=["grid"],
         force=True,
     )
     html_off = (off / grid).read_text(encoding="utf-8")

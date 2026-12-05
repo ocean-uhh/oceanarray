@@ -280,8 +280,7 @@ def test_the_mooring_page_lists_each_sensor_record(cf7, tmp_path):
     oa.report(
         cf7 / "cf7_2020.mooring.yaml",
         oa.Paths(proc_dir=cf7.parent).with_mooring("cf7_2020", report_dir=tmp_path),
-        include_instruments=False,
-        include_grid=False,
+        pages=["stack"],
     )
     (page,) = [
         p for p in tmp_path.rglob("*.html") if "Sensor calibration" in p.read_text()
@@ -297,8 +296,7 @@ def test_no_clock_check_when_every_instrument_was_imported(cf7, tmp_path):
     oa.report(
         cf7 / "cf7_2020.mooring.yaml",
         oa.Paths(proc_dir=cf7.parent).with_mooring("cf7_2020", report_dir=tmp_path),
-        include_instruments=False,
-        include_grid=False,
+        pages=["stack"],
     )
     (page,) = tmp_path.rglob("*_stack_report.html")
     html = page.read_text()

@@ -731,9 +731,11 @@ Keywords that say what they hold
 One dataset is ``ds``, an array ``values``, several of a thing a plural, a file
 written ``out_path`` and its folder ``out_dir``; words are not abbreviated. A call
 that gives the argument by position is unchanged; the old keyword still works, with
-a ``DeprecationWarning``, until 0.8.0. ``report --instruments``, ``--stack`` and
-``--grid`` are now ``--include-instruments``, ``--include-stack`` and
-``--include-grid``; the old flags still work, with a warning, until 0.8.0.
+a ``DeprecationWarning``, until 0.8.0. The report's page switches are one
+argument naming the pages: ``oa.report(..., pages=["stack", "grid"])`` and
+``oceanarray report MOORING --pages stack grid``. ``instruments=``, ``stack=``,
+``grid=`` and ``report --instruments``, ``--stack``, ``--grid`` still work, with a
+warning, until 0.8.0.
 
 .. list-table::
    :header-rows: 1
@@ -742,11 +744,11 @@ a ``DeprecationWarning``, until 0.8.0. ``report --instruments``, ``--stack`` and
    * - Old keyword
      - New keyword
    * - ``oceanarray.report(instruments=)``
-     - ``include_instruments=``
+     - ``pages=["instruments"]``
    * - ``oceanarray.report(stack=)``
-     - ``include_stack=``
+     - ``pages=["stack"]``
    * - ``oceanarray.report(grid=)``
-     - ``include_grid=``
+     - ``pages=["grid"]``
    * - ``oceanarray.report(sig_level=)``
      - ``sigma_levels=``
    * - ``oceanarray.reports.MooringReport.generate(outdir=)``

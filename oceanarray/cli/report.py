@@ -18,13 +18,14 @@ from oceanarray.cli._common import (
 )
 from oceanarray.cli._deprecate import DeprecatedAlias
 from oceanarray.paths import Paths
+from oceanarray.reports._verb import PAGES
 
 
 def cmd_report(args: argparse.Namespace) -> int:
     """Build a mooring's report pages, an array index or a recovery table, through :func:`oceanarray.report`, :func:`~oceanarray.report_array` or :func:`~oceanarray.recovery_table`.
 
-    Without ``--array``: the mooring summary page, plus ``--include-instruments``,
-    ``--include-stack`` and ``--include-grid`` pages (``--all``: all of them and the PDF).
+    Without ``--array``: the mooring summary page, plus the ``--pages`` named
+    (``--all``: all of them and the PDF).
     ``--cruise-table`` adds the recovery table; ``--pdf`` the combined PDF.
 
     With ``--array``: the positional argument is an ``*.array.yaml`` path and the
@@ -43,11 +44,11 @@ def cmd_report(args: argparse.Namespace) -> int:
     moor_dir = _mooring_location(args)
     all_reports = getattr(args, "all_reports", False)
     serials = args.serials
-    do_instruments = (
-        all_reports or getattr(args, "include_instruments", False) or bool(serials)
-    )
-    do_stack = all_reports or getattr(args, "include_stack", False)
-    do_grid = all_reports or getattr(args, "include_grid", False)
+    chosen = set(getattr(args, "pages", None) or [])
+    chosen |= {page for page in PAGES if getattr(args, f"page_{page}", False)}
+    do_instruments = all_reports or "instruments" in chosen or bool(serials)
+    do_stack = all_reports or "stack" in chosen
+    do_grid = all_reports or "grid" in chosen
     want_pdf = getattr(args, "pdf", False) or all_reports
 
     if getattr(args, "dry_run", False):
@@ -135,9 +136,13 @@ def _report_pages(
         page = report(
             mooring_path,
             paths_,
-            include_instruments=do_instruments,
-            include_stack=do_stack,
-            include_grid=do_grid,
+            pages=[
+                page
+                for page, on in zip(
+                    PAGES, (do_instruments, do_stack, do_grid), strict=True
+                )
+                if on
+            ],
             serials=args.serials,
             sigma_levels=getattr(args, "sig_level", None),
             force=args.force,
@@ -269,8 +274,8 @@ def build_parser(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-
         help="Build a mooring's HTML report pages from its processed files.",
         description=(
             "Build the report for one mooring from the files already processed: the\n"
-            "summary page, and with --include-instruments / --include-stack /\n"
-            "--include-grid (or --all) the per-instrument, stack and grid pages. Reads the stage, stack and grid files;\n"
+            "summary page, and with --pages instruments stack grid (or --all) the\n"
+            "per-instrument, stack and grid pages. Reads the stage, stack and grid files;\n"
             "writes HTML into <mooring folder>/report/ (or -o / --report-dir), and with\n"
             "--pdf one A4 PDF. Processes no data. With --array, builds the array index\n"
             "from an <array>.array.yaml instead."
@@ -279,6 +284,8 @@ def build_parser(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-
             "Examples:\n"
             "  # the summary page\n"
             "  oceanarray report /data/proc/dsG3_1_2026\n"
+            "  # the summary, stack and grid pages\n"
+            "  oceanarray report /data/proc/dsG3_1_2026 --pages stack grid\n"
             "  # every page, and the PDF\n"
             "  oceanarray report dsG3_1_2026 --proc-dir /data/proc --all --pdf\n"
             "  # the year page, with depth contours\n"
@@ -294,44 +301,35 @@ def build_parser(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-
         "--force", action="store_true", help="Overwrite existing report"
     )
     p_report.add_argument(
-        "--include-instruments",
-        action="store_true",
-        default=False,
-        help="Also generate per-instrument HTML pages (slow; skipped by default)",
+        "--pages",
+        nargs="+",
+        choices=PAGES,
+        default=[],
+        metavar="PAGE",
+        help="Also build these pages: any of instruments, stack, grid "
+        "(instrument pages are slow; the stack and grid pages need _stack.nc, _grid.nc)",
     )
-    p_report.add_argument(
-        "--include-grid",
-        action="store_true",
-        default=False,
-        help="Also generate the gridded-data report page (requires _grid.nc)",
-    )
-    p_report.add_argument(
-        "--include-stack",
-        action="store_true",
-        default=False,
-        help="Also generate the stacked-data report page with pressure and T time series (requires _stack.nc)",
-    )
-    for page in ("instruments", "grid", "stack"):
+    for page in PAGES:
         p_report.add_argument(
             f"--{page}",
-            dest=f"include_{page}",
+            dest=f"page_{page}",
             nargs=0,
             action=DeprecatedAlias,
-            new=f"--include-{page}",
+            new=f"--pages {page}",
             help=argparse.SUPPRESS,
         )
     _add_only(
         p_report,
         "Generate per-instrument page(s) for these serial number(s) only "
-        "(implies --include-instruments for the listed serials)",
+        "(implies --pages instruments for the listed serials)",
     )
     p_report.add_argument(
         "--all",
         action="store_true",
         default=False,
         dest="all_reports",
-        help="Generate all report pages: equivalent to --include-stack --include-grid "
-        "--include-instruments --pdf (also builds the combined PDF)",
+        help="Generate all report pages and the combined PDF: "
+        "--pages instruments stack grid --pdf",
     )
     p_report.add_argument(
         "--pdf",

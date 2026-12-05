@@ -169,7 +169,8 @@ def test_report_dry_run_honours_only_and_cruise_table(folder, capsys):
     argv = [
         "report",
         str(folder),
-        "--include-instruments",
+        "--pages",
+        "instruments",
         "--cruise-table",
         "--dry-run",
     ]

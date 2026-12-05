@@ -65,9 +65,7 @@ def test_report_paths_follow_out_dir_and_report_dir(tree, tmp_path, where):
     page = report(
         _yaml(tree),
         new,
-        include_stack=False,
-        include_grid=False,
-        include_instruments=False,
+        pages=[],
     )
     assert page == report_paths(tree, **{where: target})["summary"]
     expected = target if where == "out_dir" else target / _NAME
@@ -94,18 +92,14 @@ def test_a_fresh_summary_does_not_stop_the_stack_page(tree):
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=False,
-        include_grid=False,
-        include_instruments=False,
+        pages=[],
     )
     where = report_paths(tree)
     assert not where["stack"].exists()
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=True,
-        include_grid=False,
-        include_instruments=False,
+        pages=["stack"],
     )
     assert where["stack"].exists()
 
@@ -117,9 +111,7 @@ def test_an_entry_with_no_hab_stays_in_the_mooring_tables(tree):
     page = report(
         _yaml(tree),
         _paths(tree),
-        include_stack=False,
-        include_grid=False,
-        include_instruments=False,
+        pages=[],
     )
     html = page.read_text(encoding="utf-8")
     assert "<dd>2 (MicroCAT 1 · Aquadopp 1)</dd>" in html
@@ -156,9 +148,7 @@ def test_report_refuses_an_unknown_kind_and_a_pdf_it_cannot_make(tree):
             report(
                 _yaml(tree),
                 _paths(tree),
-                include_stack=False,
-                include_grid=False,
-                include_instruments=False,
+                pages=[],
                 pdf=True,
             )
 
@@ -193,16 +183,14 @@ def test_old_page_keywords_warn_and_build_the_same_pages(tree, tmp_path):
         new = report(
             _yaml(tree),
             _paths(tree, report_dir=tmp_path / "new"),
-            include_instruments=False,
-            include_stack=True,
-            include_grid=False,
+            pages=["stack"],
             sigma_levels=[27.6, 27.8],
         )
     for found in (old, new):
         names = sorted(p.name for p in found.parent.rglob("*.html"))
         assert names == [f"{_NAME}_report.html", f"{_NAME}_stack_report.html"]
-    with pytest.raises(TypeError, match="got both"):
-        report(_yaml(tree), _paths(tree), stack=True, include_stack=True)
+    with pytest.raises(ValueError, match="'instruments', 'stack', 'grid'"):
+        report(_yaml(tree), _paths(tree), pages=["stacks"])
 
 
 def test_sigma_levels_are_restored_after_the_report(tree):
@@ -223,9 +211,7 @@ def test_sigma_levels_are_restored_after_the_report(tree):
         report(
             _yaml(tree),
             _paths(tree),
-            include_stack=False,
-            include_grid=True,
-            include_instruments=False,
+            pages=["grid"],
             sigma_levels=[27.8, 27.6],
         )
     finally:
@@ -236,14 +222,13 @@ def test_sigma_levels_are_restored_after_the_report(tree):
 
 def test_skip_existing_keeps_a_fresh_summary(tree):
     """With every page there, skip_existing rewrites nothing, the summary included."""
-    report(_yaml(tree), _paths(tree), include_stack=False, include_grid=False)
+    report(_yaml(tree), _paths(tree), pages=["instruments"])
     page = report_paths(tree)["summary"]
     page.write_text("kept", encoding="utf-8")
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=False,
-        include_grid=False,
+        pages=["instruments"],
         skip_existing=True,
     )
     assert page.read_text(encoding="utf-8") == "kept"
@@ -256,9 +241,7 @@ def test_a_new_stack_file_rebuilds_the_summary(tree):
     page = report(
         _yaml(tree),
         _paths(tree),
-        include_stack=False,
-        include_grid=False,
-        include_instruments=False,
+        pages=[],
     )
     page.write_text("old", encoding="utf-8")
     stack_nc = paths.product_file(tree, mooring_name=_NAME, product="stack")
@@ -267,9 +250,7 @@ def test_a_new_stack_file_rebuilds_the_summary(tree):
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=False,
-        include_grid=False,
-        include_instruments=False,
+        pages=[],
     )
     assert page.read_text(encoding="utf-8") != "old"
 
@@ -281,9 +262,7 @@ def test_a_loaded_description_is_the_one_reported(tree):
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=False,
-        include_grid=False,
-        include_instruments=False,
+        pages=[],
     )  # a fresh page first
     cfg = _mooring.load(tree / f"{_NAME}.mooring.yaml")
     cfg["waterdepth"] = 4321
@@ -291,9 +270,7 @@ def test_a_loaded_description_is_the_one_reported(tree):
         page = report(
             cfg,
             mooring_dir=tree,
-            include_stack=False,
-            include_grid=False,
-            include_instruments=False,
+            pages=[],
         )
     ours = [x for x in w if "0.8.0" in str(x.message)]
     assert len(ours) == 1 and ours[0].filename == __file__
@@ -368,9 +345,7 @@ def test_a_stage_2_stack_says_so_in_the_amber_note(tree):
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=True,
-        include_grid=False,
-        include_instruments=False,
+        pages=["stack"],
         force=True,
     )
     html = report_paths(tree)["stack"].read_text(encoding="utf-8")
@@ -381,9 +356,7 @@ def test_a_stage_2_stack_says_so_in_the_amber_note(tree):
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=False,
-        include_grid=True,
-        include_instruments=False,
+        pages=["grid"],
         force=True,
     )
     grid_html = report_paths(tree)["grid"].read_text(encoding="utf-8")
@@ -410,9 +383,7 @@ def test_stage_2_velocities_are_flagged_as_magnetic_north(tree):
     report(
         _yaml(tree),
         _paths(tree),
-        include_stack=True,
-        include_grid=False,
-        include_instruments=False,
+        pages=["stack"],
         force=True,
     )
     html = report_paths(tree)["stack"].read_text(encoding="utf-8")

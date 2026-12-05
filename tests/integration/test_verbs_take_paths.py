@@ -265,12 +265,7 @@ def test_run_and_process_in_an_own_layout_and_the_standard_one(tmp_path):
 
 
 # ── report ──────────────────────────────────────────────────────────────────
-_PAGES = {
-    "include_stack": False,
-    "include_grid": False,
-    "include_instruments": False,
-    "force": True,
-}
+_PAGES = {"pages": [], "force": True}
 
 #: (deprecation key, the old call on the YAML and a scratch folder, the new Paths)
 _REPORT = [

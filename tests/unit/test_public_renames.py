@@ -474,12 +474,18 @@ def test_originator_dictionary_warns_and_translates_the_cf7_flags():
 
 @pytest.mark.parametrize("page", ["instruments", "stack", "grid"])
 def test_old_report_page_flags_parse_and_warn(page):
-    """report --instruments/--stack/--grid set --include-<page>, warning."""
-    with pytest.warns(DeprecationWarning, match=f"use --include-{page}"):
+    """report --instruments/--stack/--grid still parse, with a warning naming --pages."""
+    with pytest.warns(DeprecationWarning, match=f"use --pages {page}"):
         args = build_parser().parse_args(["report", "dune2_1_2026", f"--{page}"])
-    assert getattr(args, f"include_{page}") is True
-    args = build_parser().parse_args(["report", "dune2_1_2026", f"--include-{page}"])
-    assert getattr(args, f"include_{page}") is True
+    assert getattr(args, f"page_{page}") is True
+    args = build_parser().parse_args(["report", "dune2_1_2026", "--pages", page])
+    assert args.pages == [page]
+
+
+def test_report_pages_rejects_an_unknown_page():
+    """--pages accepts only instruments, stack and grid."""
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["report", "dune2_1_2026", "--pages", "stacks"])
 
 
 def test_paths_from_root_puts_every_folder_under_the_root(tmp_path):

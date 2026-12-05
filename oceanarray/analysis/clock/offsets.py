@@ -41,7 +41,8 @@ def load_mooring_instruments(
     base_dir : str
         Base directory path (currently unused — reserved for future use)
     proc_dir : str
-        Path to processed data directory
+        Folder that holds the mooring folders; joined to *mooring_name* as text, so it
+        ends in a path separator
     file_suffix : str, optional
         File suffix to use (e.g. '_stage2', '_stage3'), default '_stage2'
     output_path : str, optional

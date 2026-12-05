@@ -328,9 +328,9 @@ RENAMED: dict[str, str] = {
     ),
     "oceanarray.plotters.primitives.pcolormesh_panel(data=)": "the values= keyword",
     "oceanarray.report(sig_level=)": "the sigma_levels= keyword",
-    "oceanarray.report(instruments=)": "the include_instruments= keyword",
-    "oceanarray.report(stack=)": "the include_stack= keyword",
-    "oceanarray.report(grid=)": "the include_grid= keyword",
+    "oceanarray.report(instruments=)": 'pages=["instruments"]',
+    "oceanarray.report(stack=)": 'pages=["stack"]',
+    "oceanarray.report(grid=)": 'pages=["grid"]',
     "oceanarray.plotters.current.draw_rose_grid(serial_list=)": "the serials= keyword",
     "oceanarray.plotters.diagnostic.draw_windows(instr_type=)": (
         "the instrument_type= keyword"

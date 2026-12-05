@@ -135,9 +135,7 @@ def test_imported_aquadopp_report_builds_without_panel_crash(tmp_path):
     summary = report(
         mooring_path,
         _paths(mooring_path),
-        include_instruments=True,
-        include_stack=False,
-        include_grid=False,
+        pages=["instruments"],
     )
     mooring_dir = mooring_path.parent
     assert Path(summary).exists()
@@ -170,9 +168,7 @@ def test_imported_rodb_report_labels_current_meter(tmp_path):
     summary = report(
         mooring_path,
         _paths(mooring_path),
-        include_instruments=True,
-        include_stack=False,
-        include_grid=False,
+        pages=["instruments"],
     )
     html = Path(summary).read_text(encoding="utf-8")
     assert "Current meter" in html
