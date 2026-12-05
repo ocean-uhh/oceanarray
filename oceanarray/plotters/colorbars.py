@@ -16,8 +16,11 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 COLORBAR_PERCENTILES: tuple[float, float] = (5, 95)
 
 
-def masked_white_cmap(name: str) -> mcolors.Colormap:
-    """Return the named colormap with masked (empty) values drawn white.
+def clear_bad_cmap(name: str) -> mcolors.Colormap:
+    """Return the named colormap with masked (empty) values drawn clear.
+
+    A transparent "bad" colour lets whatever is behind (e.g. σθ contours) show
+    through empty cells.
 
     Parameters
     ----------
@@ -28,7 +31,7 @@ def masked_white_cmap(name: str) -> mcolors.Colormap:
     -------
     matplotlib.colors.Colormap
     """
-    return matplotlib.colormaps[name].with_extremes(bad="white")
+    return matplotlib.colormaps[name].with_extremes(bad="none")
 
 
 def unit_colorbar(

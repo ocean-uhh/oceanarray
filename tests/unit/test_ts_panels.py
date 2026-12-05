@@ -6,7 +6,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
-from oceanarray.plotters.ts_panels import plot_ts_heatmap, plot_ts_scatter
+from oceanarray.plotters.ts import ts_axes
+from oceanarray.plotters.ts_panels import (
+    draw_ts_contours,
+    plot_ts_heatmap,
+    plot_ts_scatter,
+)
 
 _MICROCAT = (
     Path(__file__).parents[1]
@@ -70,5 +75,31 @@ def test_panels_return_none_with_no_point_to_draw():
             plot_ts_scatter(ax_dots, nan, nan, c=nan, cmap="viridis", cax=cax) is None
         )
         assert not ax_heat.collections and not ax_dots.collections
+    finally:
+        plt.close(fig)
+
+
+def test_ts_axes_and_contours_give_the_look():
+    """Square panels with top and right axes off; solid σ lines behind the heat map, seen through its empty bins."""
+    from oceanarray.analysis.derived import potential_density_grid
+
+    ds = xr.load_dataset(_MICROCAT)
+    fig, axes, caxes = ts_axes(6.0, 2)
+    try:
+        ax = axes[0]
+        ax.set(xlim=(34.6, 35.3), ylim=(-0.5, 8.5))
+        mesh = plot_ts_heatmap(ax, "salinity", "temperature", data=ds, cax=caxes[0])
+        assert draw_ts_contours(
+            ax, lambda x, y: potential_density_grid(x, y, 60.0, -30.0)
+        )
+        lines = ax.collections[-1]
+        assert lines.get_zorder() < mesh.get_zorder()
+        assert lines.get_linestyle()[0][1] is None
+        assert mesh.get_cmap().get_bad()[3] == 0
+        assert not ax.spines["top"].get_visible()
+        assert not ax.spines["right"].get_visible()
+        box = ax.get_position()
+        width, height = fig.get_size_inches()
+        assert np.isclose(box.width * width, box.height * height)
     finally:
         plt.close(fig)
