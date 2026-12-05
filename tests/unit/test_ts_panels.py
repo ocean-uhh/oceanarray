@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
+from oceanarray.plotters.colorbars import colorbar_extend, unit_colorbar
 from oceanarray.plotters.ts import ts_axes
 from oceanarray.plotters.ts_panels import (
     draw_ts_contours,
@@ -101,5 +102,23 @@ def test_ts_axes_and_contours_give_the_look():
         box = ax.get_position()
         width, height = fig.get_size_inches()
         assert np.isclose(box.width * width, box.height * height)
+    finally:
+        plt.close(fig)
+
+
+def test_colorbar_marks_only_the_ends_the_data_pass():
+    """5–95 % limits on the dune2 temperature clip both ends; the full range clips neither."""
+    ds = xr.load_dataset(_MICROCAT)
+    temp = ds["temperature"].values
+    lo, hi = np.nanpercentile(temp, [5, 95])
+    assert colorbar_extend(temp, lo, hi) == "both"
+    assert colorbar_extend(temp, np.nanmin(temp), hi) == "max"
+    assert colorbar_extend(temp, lo, np.nanmax(temp)) == "min"
+    assert colorbar_extend(temp, np.nanmin(temp), np.nanmax(temp)) == "neither"
+    assert colorbar_extend(np.full(3, np.nan), 0, 1) == "neither"
+    fig, (ax, cax) = plt.subplots(1, 2)
+    try:
+        dots = ax.scatter(ds["salinity"], temp, c=temp, vmin=lo, vmax=np.nanmax(temp))
+        assert unit_colorbar(cax, dots).extend == "min"
     finally:
         plt.close(fig)

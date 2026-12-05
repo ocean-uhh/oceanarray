@@ -25,6 +25,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Changed
 
+- Colorbars drawn by `plotters.colorbars.unit_colorbar` get end triangles only where the plotted values pass the color limits (`colorbar_extend`) (#189).
 - T-S figures share one layout, `plotters.ts.ts_axes`: square panels, colorbar strips on the right, top and right axes off (#189).
 - T-S figures: σ contours solid and thin, behind the data; empty heat-map bins are clear so the contours show through; captions say "Thin lines" (#189).
 - `draw_site_ts`: σ₀ thin and dark, σ₂ thicker and lighter (gray 0.7, 1.2 pt), both solid; `draw_ts_contours` takes `linewidth=` (#189).
