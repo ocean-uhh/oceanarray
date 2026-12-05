@@ -21,7 +21,7 @@ import numpy as np
 import yaml
 from markupsafe import Markup, escape
 
-from oceanarray import logger, mask_rules
+from oceanarray import logger
 from oceanarray import mooring as _mooring
 from oceanarray.exceptions import MooringError
 from oceanarray.mooring import location
@@ -42,7 +42,7 @@ from ._html_helpers import (
 )
 from ._navs import FUNCTION_ABBR, function_word
 from ._plots import render_b64
-from ._read import _read_instrument_info
+from ._read import _read_instrument_info, _report_mask_flags
 from ._vendored import design_tokens as report_tokens
 from ._vendored.leaflet import coastline_geojson, load_leaflet, safe_json
 from .design import ARRAY_MAP_LEAFLET
@@ -315,13 +315,8 @@ def _build_mooring_instruments(
     """Return one status record per instrument of a mooring, for the array tables."""
     mooring_proc = proc_dir / mooring_id
     results = []
-    # The pressure ranges leave out what the figures hide: the mooring's rule. The
-    # array page reads YAMLs unchecked, so a rule it cannot read falls back to the
-    # file's own.
-    try:
-        rule = mask_rules.stack_rule(mooring_dict)
-    except ValueError:
-        rule = None
+    # The pressure ranges leave out what the figures hide: the mooring's mask flags.
+    rule = _report_mask_flags(mooring_dict)
     for entry in instrument_entries(mooring_dict):
         if not isinstance(entry, dict):
             continue
