@@ -21,6 +21,7 @@ from oceanarray.paths import PathLike
 from oceanarray.pipeline import _stage, masking
 from oceanarray.pipeline._stage import normalize_identity_names
 from oceanarray.plotters.colorbars import colorbar_norm
+from oceanarray.plotters.ticks import nice_locator
 from oceanarray.reports._vendored import design_tokens as report_tokens
 
 if TYPE_CHECKING:
@@ -695,8 +696,6 @@ def current_rose(
     bool
         False (and the axes hidden) when fewer than two values are present.
     """
-    from matplotlib.ticker import MaxNLocator
-
     from oceanarray.physics import speed_direction
 
     speed, direction = speed_direction(
@@ -733,11 +732,7 @@ def current_rose(
     ax.set_xticklabels(["N", "E", "S", "W"])
     ax.tick_params(axis="x", pad=1.75)
     top = float(bottom.max()) if r_max is None else float(r_max)
-    rings = [
-        r
-        for r in MaxNLocator(nbins=3, steps=[1, 2, 2.5, 5, 10]).tick_values(0, top)
-        if 0 < r <= top * 1.02
-    ]
+    rings = [r for r in nice_locator(3).tick_values(0, top) if 0 < r <= top * 1.02]
     ax.set_ylim(0, max(top, rings[-1] if rings else top) * 1.05)
     ax.set_rticks(rings)
     ax.set_yticklabels([f"{r:g} %" for r in rings], fontsize=7, color="0.35")

@@ -11,6 +11,7 @@ import matplotlib.contour as mcontour
 import matplotlib.ticker as mticker
 import numpy as np
 
+from oceanarray.plotters.ticks import NICE_STEPS
 from oceanarray.reports._vendored import design_tokens as report_tokens
 
 #: Percentiles of the data giving a colorbar's limits when none are given.
@@ -131,7 +132,7 @@ def nice_colorbar_bounds(vmin: float, vmax: float, n: int = 20) -> np.ndarray:
     >>> nice_colorbar_bounds(0.87, 7.23)[[0, 1, -1]]
     array([0.75, 1.  , 7.25])
     """
-    # Snap the step to the 1/2/2.5/5 family (as MaxNLocator does) and align bounds to
+    # Snap the step to NICE_STEPS (as the tick locator does) and align bounds to
     # integer multiples of it spanning [vmin, vmax], so round tick labels (0.2, 100)
     # land on color-step boundaries rather than between them (as a 0.03 or 30 step
     # would). E.g. T 0.87-7.23 -> step 0.25, bounds 0.75-7.25; S 34.782-35.139 ->
@@ -142,60 +143,12 @@ def nice_colorbar_bounds(vmin: float, vmax: float, n: int = 20) -> np.ndarray:
     raw_step = span / n
     mag = 10.0 ** math.floor(math.log10(raw_step))
     frac = raw_step / mag  # in [1, 10)
-    nice_frac = min((1.0, 2.0, 2.5, 5.0, 10.0), key=lambda c: abs(c - frac))
+    nice_frac = min(NICE_STEPS, key=lambda c: abs(c - frac))
     nice_step = nice_frac * mag
     lo = math.floor(vmin / nice_step) * nice_step
     hi = math.ceil(vmax / nice_step) * nice_step
     n_steps = int(round((hi - lo) / nice_step))
     return lo + nice_step * np.arange(n_steps + 1)
-
-
-def nice_colorbar_ticks(vmin: float, vmax: float, *, max_ticks: int = 6) -> np.ndarray:
-    """Return at most *max_ticks* round tick positions in ``[vmin, vmax]``, apart from the color levels.
-
-    Parameters
-    ----------
-    vmin, vmax : float
-        Colorbar range.
-    max_ticks : int, optional
-        Most ticks.
-
-    Returns
-    -------
-    numpy.ndarray
-    """
-    ticks = mticker.MaxNLocator(nbins=max_ticks, steps=[1, 2, 2.5, 5, 10]).tick_values(
-        vmin, vmax
-    )
-    return ticks[(ticks >= vmin) & (ticks <= vmax)]
-
-
-#: Tick steps for compass directions, in degrees, finest first.
-DIRECTION_TICK_STEPS = (10, 30, 45, 90, 180)
-
-
-def direction_ticks(
-    vmin: float = 0.0, vmax: float = 360.0, *, max_ticks: int = 6
-) -> np.ndarray:
-    """Return at most *max_ticks* direction ticks in ``[vmin, vmax]``, on a step of 10, 30, 45, 90 or 180°.
-
-    Parameters
-    ----------
-    vmin, vmax : float, optional
-        Range in degrees; default the whole circle.
-    max_ticks : int, optional
-        Most ticks.
-
-    Returns
-    -------
-    numpy.ndarray
-        The ticks, on the finest step that keeps them within *max_ticks*.
-    """
-    for step in DIRECTION_TICK_STEPS:
-        ticks = np.arange(np.ceil(vmin / step) * step, vmax + 1e-9, step)
-        if ticks.size <= max_ticks:
-            return ticks
-    return ticks
 
 
 def colorbar_norm(

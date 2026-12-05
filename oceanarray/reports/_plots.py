@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 import numpy as np
 
 from .. import physics
-from ..plotters.colorbars import direction_ticks
 from ..plotters.current import (
     draw_adcp_hodograph,
     draw_adcp_rose,
@@ -57,6 +56,7 @@ from ..plotters.spectrum import (
     draw_spectrum,
     draw_wavelet,
 )
+from ..plotters.ticks import direction_ticks
 from ..plotters.timeseries import (
     draw_analog_timeseries,
     draw_grid_hydro,

@@ -28,7 +28,6 @@ from oceanarray.plotters import helpers
 from oceanarray.plotters.colorbars import (
     colorbar_norm,
     cut_norm,
-    direction_ticks,
     nice_colorbar_bounds,
     unit_colorbar,
 )
@@ -50,6 +49,7 @@ from oceanarray.plotters.primitives import (
     square_limits,
     ytick_reserve_in,
 )
+from oceanarray.plotters.ticks import direction_ticks
 from oceanarray.reports._vendored import design_tokens as report_tokens
 
 logger = logging.getLogger(__name__)

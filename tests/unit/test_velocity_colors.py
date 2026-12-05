@@ -13,8 +13,9 @@ import xarray as xr
 
 from oceanarray.config import parameters as params
 from oceanarray.plotters import draw_adcp_velocity
-from oceanarray.plotters.colorbars import colorbar_extend, direction_ticks
+from oceanarray.plotters.colorbars import colorbar_extend
 from oceanarray.plotters.helpers import VELOCITY_CMAP, symmetric_limit
+from oceanarray.plotters.ticks import direction_ticks
 from oceanarray.plotters.timeseries import draw_grid_velocity_stacked
 
 _FIX = Path(__file__).parent.parent / "fixtures"

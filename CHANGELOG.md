@@ -27,7 +27,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 ### Changed
 
 - Velocity sections (ADCP, grid, site) use `RdBu_r`, one ± limit at the 2nd/98th percentile; every site-section colorbar (velocity, temperature, salinity, anomaly) shows end arrows only where its data pass its limits (#NNN).
-- Direction scales (current direction colorbars, heading axes) tick on a compass step of 10, 30, 45, 90 or 180° (`colorbars.direction_ticks`) (#NNN).
+- Direction scales (current direction colorbars, heading axes) tick on a compass step of 10, 30, 45, 90 or 180° (`plotters.ticks.direction_ticks`); round ticks come from `plotters.ticks.nice_ticks`, which replaces `nice_colorbar_ticks` (#NNN).
 - One T-S figure, `plotters.ts.fig_ts_diagram`, for the instrument and stack pages; flagged values stay marked (suspect ones now on the O₂ panel) and a no-pressure file is drawn in one color (#191).
 - The three by-deployment T-S figures are one `fig_ts_by_deployment`; `show=` picks outlines, points or medians, with 1st–99th-percentile limits like the stack (#191).
 - Colorbars drawn by `plotters.colorbars.unit_colorbar` get end triangles only where the plotted values pass the color limits (`colorbar_extend`) (#189).

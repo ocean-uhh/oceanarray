@@ -19,7 +19,6 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 from ..config import labels
 from ..config import parameters as params
 from ..config.unit_tables import unit_label
-from .colorbars import direction_ticks
 from .helpers import (
     QC_MARKER,
     as_dataset,
@@ -36,6 +35,7 @@ from .primitives import (
     square_axes_grid,
     ytick_reserve_in,
 )
+from .ticks import direction_ticks
 
 if TYPE_CHECKING:
     from datetime import datetime

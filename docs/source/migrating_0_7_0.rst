@@ -166,7 +166,7 @@ These names still work, with a ``DeprecationWarning``, until 0.8.0.
    * - ``oceanarray.plotters.primitives.nice_colorbar_bounds``
      - ``oceanarray.plotters.colorbars.nice_colorbar_bounds``
    * - ``oceanarray.plotters.primitives.nice_colorbar_ticks``
-     - ``oceanarray.plotters.colorbars.nice_colorbar_ticks``
+     - ``oceanarray.plotters.ticks.nice_ticks``
    * - ``oceanarray.plotters.primitives.unit_colorbar``
      - ``oceanarray.plotters.colorbars.unit_colorbar``
    * - ``oceanarray.config.parameters.COLORBAR_PLOW``

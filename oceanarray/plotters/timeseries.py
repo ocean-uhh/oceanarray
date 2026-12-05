@@ -40,8 +40,6 @@ from ..config.unit_tables import unit_label
 from .colorbars import (
     colorbar_norm,
     cut_norm,
-    direction_ticks,
-    nice_colorbar_ticks,
 )
 from .helpers import (
     DEPLOYMENT_BOUNDARY,
@@ -66,6 +64,7 @@ from .primitives import (
     section_layout,
     section_scale,
 )
+from .ticks import direction_ticks, nice_ticks
 
 log = logging.getLogger(__name__)
 
@@ -433,7 +432,7 @@ def draw_grid_velocity_stacked(  # noqa: C901
             ticks = (
                 direction_ticks()
                 if var == "current_direction"
-                else nice_colorbar_ticks(float(b_own[0]), float(b_own[-1]))
+                else nice_ticks(float(b_own[0]), float(b_own[-1]))
             )
             cb = fig.colorbar(own, cax=caxes[i], extend=own_extend, ticks=ticks)
             cb.ax.set_title(label, fontsize=report_tokens.ANNOT_FS)
@@ -446,7 +445,7 @@ def draw_grid_velocity_stacked(  # noqa: C901
         pc,
         cax=shared,
         extend=extend,
-        ticks=nice_colorbar_ticks(float(bounds[0]), float(bounds[-1])),
+        ticks=nice_ticks(float(bounds[0]), float(bounds[-1])),
     )
     cb.ax.set_title(
         labels.variable_unit_text(ds, "east_velocity"), fontsize=report_tokens.ANNOT_FS
@@ -674,7 +673,7 @@ def draw_grid_n2(
         pc,
         ax=ax,
         pad=0.02,
-        ticks=nice_colorbar_ticks(float(bounds[0]), float(bounds[-1])),
+        ticks=nice_ticks(float(bounds[0]), float(bounds[-1])),
     )
     cb.ax.set_title(f"log({unit_label('s-2')})", fontsize=report_tokens.ANNOT_FS)
     pressure_axis(ax)
