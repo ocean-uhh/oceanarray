@@ -101,12 +101,47 @@ to ``from oceanarray.mooring.instruments import instrument_entries``.
 ``sources_text`` are now ``catalog_key``, ``catalog_sha256`` and
 ``sensor_model_source``.
 
+The mask-flag helpers moved to ``oceanarray.mask_flags``
+--------------------------------------------------------
+
+The old ``oceanarray.pipeline.masking`` names still import, with a
+``DeprecationWarning`` naming the new one, until 0.8.0. ``rule_words`` →
+``mask_flags_text`` gains a keyword-only ``table=`` (default ``False``, the old
+text); the renamed functions otherwise keep the 0.6.2 call.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - Old name (``oceanarray.pipeline.masking``)
+     - New name (``oceanarray.mask_flags``)
+   * - ``resolve_mask_flags``
+     - ``resolve_mask_flags``
+   * - ``stack_rule``
+     - ``resolve_stack_mask_flags``
+   * - ``combine``
+     - ``resolve_grid_mask_flags``
+   * - ``union``
+     - ``add_mask_flags``
+   * - ``rule_words``
+     - ``mask_flags_text``
+   * - ``to_json``
+     - ``to_json``
+   * - ``Rule``
+     - ``MaskFlags``
+   * - ``STACK_ATTR``
+     - ``STACK_ATTR``
+   * - ``FLAGGED_VARIABLES``
+     - ``FLAGGED_VARIABLES``
+   * - ``FLAG_SOURCES``
+     - ``FLAG_SOURCES``
+
 Names moved without an old path
 -------------------------------
 
 These names moved, some under a new name, and no longer import from their old
-module; change the import, e.g. ``from oceanarray.pipeline.masking import stack_rule`` to
-``from oceanarray.mask_flags import resolve_stack_mask_flags``.
+module; change the import, e.g. ``from oceanarray.pipeline.attribution import check_people_block`` to
+``from oceanarray.mooring.blocks import check_people_block``.
 
 .. list-table::
    :header-rows: 1
@@ -114,13 +149,6 @@ module; change the import, e.g. ``from oceanarray.pipeline.masking import stack_
 
    * - Old path
      - New path
-   * - ``oceanarray.pipeline.masking``: ``resolve_mask_flags``, ``stack_rule``,
-       ``combine``, ``union``, ``to_json``, ``rule_words``, ``Rule``,
-       ``STACK_ATTR``, ``FLAGGED_VARIABLES``, ``FLAG_SOURCES``
-     - ``oceanarray.mask_flags``: ``resolve_mask_flags``,
-       ``resolve_stack_mask_flags``, ``resolve_grid_mask_flags``,
-       ``add_mask_flags``, ``to_json``, ``mask_flags_text``, ``MaskFlags``,
-       ``STACK_ATTR``, ``FLAGGED_VARIABLES``, ``FLAG_SOURCES``
    * - ``oceanarray.pipeline.attribution``: ``check_people_block``,
        ``check_source_block``, ``PEOPLE_BLOCK_KEYS``, ``SOURCE_BLOCK_KEYS``
      - ``oceanarray.mooring.blocks``
@@ -128,9 +156,6 @@ module; change the import, e.g. ``from oceanarray.pipeline.masking import stack_
      - ``oceanarray.originator_flags``: ``flag_meaning_table``, ``OURS_ONLY``
    * - ``oceanarray.provenance.changed_attr``
      - ``oceanarray.writers.dtypes.changed_attr``
-
-``rule_words`` is now ``mask_flags_text``, with a new keyword-only ``table=``
-(default ``False``, the old text).
 
 Labels take the unit from the data
 ----------------------------------
