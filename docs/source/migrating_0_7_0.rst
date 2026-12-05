@@ -211,6 +211,13 @@ values. ``fig_ts_heatmap`` returns the figure alone and puts the bounds that
    * - ``oceanarray.plotters.draw_grid_ts_diagram``
      - ``oceanarray.plotters.fig_ts_heatmap``
 
+``symmetric_limit`` moved to ``plotters.helpers``
+-------------------------------------------------
+
+``oceanarray.plotters.site.symmetric_limit`` (the shared ± colour limit of the
+velocity sections) is now ``oceanarray.plotters.helpers.symmetric_limit``. The old
+path still imports, with a ``DeprecationWarning``, until 0.8.0.
+
 Keywords that say what they carry
 ---------------------------------
 

@@ -19,7 +19,8 @@ from ..pipeline.dataset import canonical_grid_attrs
 from ..plotters import helpers as _helpers
 from ..plotters import site as site_plots
 from ..plotters import ts as ts_plots
-from ..plotters.site import section_cmap, symmetric_limit
+from ..plotters.helpers import symmetric_limit
+from ..plotters.site import section_cmap
 from . import _captions as _captions_mod
 from . import _masthead
 from ._breadcrumb import page_crumbs
@@ -336,7 +337,6 @@ def _figures(  # noqa: C901
             "units": vel_unit,
             "cmap": section_cmap("east_velocity"),
             "limit": limit,
-            "arrows": True,
             "instruments": instruments(v),
         }
         for v, title in velocity

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 import numpy as np
 
 from .. import physics
+from ..plotters.colorbars import direction_ticks
 from ..plotters.current import (
     draw_adcp_hodograph,
     draw_adcp_rose,
@@ -260,6 +261,7 @@ def _draw_instrument_panels(  # noqa: C901
                 ax.set_ylim(vmax + pad, vmin - pad)
             elif vname == "heading":
                 ax.set_ylim(0.0, 360.0)
+                ax.set_yticks(direction_ticks())
             elif "velocity" in vname:
                 _half = max(
                     abs(float(np.nanmax(data))), abs(float(np.nanmin(data))), 1e-6

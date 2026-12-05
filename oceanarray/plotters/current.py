@@ -26,8 +26,9 @@ from oceanarray.physics import flow_direction, speed_direction
 from oceanarray.pipeline import masking
 from oceanarray.plotters import helpers
 from oceanarray.plotters.colorbars import (
-    colorbar_extend,
     colorbar_norm,
+    cut_norm,
+    direction_ticks,
     nice_colorbar_bounds,
     unit_colorbar,
 )
@@ -1293,18 +1294,15 @@ def draw_adcp_velocity(  # noqa: C901
             fv = data2d.ravel()
             fv = fv[np.isfinite(fv)]
             bounds, norm, cmap, cb_label = _velocity_panel_style(var, fv, abs_max)
-            # Arrows on the ends the velocity or speed passes.
-            extend = (
-                colorbar_extend(fv, bounds[0], bounds[-1])
-                if pt == "div" or var == "current_speed"
-                else "neither"
-            )
-            if extend != "neither":
-                norm = mcolors.BoundaryNorm(bounds, ncolors=256, extend=extend)
+            # Arrows on the ends a cut panel passes; direction is cyclic, never cut.
+            extend = "neither"
+            if pt == "div" or var == "current_speed":
+                norm, extend = cut_norm(bounds, fv)
             pc = ax.pcolormesh(
                 time, range_coord, data2d, shading="nearest", cmap=cmap, norm=norm
             )
-            cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=bounds[::2], extend=extend)
+            ticks = direction_ticks() if var == "current_direction" else bounds[::2]
+            cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=ticks, extend=extend)
             cb.set_label(cb_label)
             ax.set_ylabel(ylabel)
             plot_title(ax, label)

@@ -19,6 +19,7 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 from ..config import labels
 from ..config import parameters as params
 from ..config.unit_tables import unit_label
+from .colorbars import direction_ticks
 from .helpers import (
     QC_MARKER,
     as_dataset,
@@ -1212,6 +1213,7 @@ def draw_data_histogram(  # noqa: C901
 
             if vname == "heading":
                 ax.set_xlim(0.0, 360.0)
+                ax.set_xticks(direction_ticks())
             elif vname == "percent_good":
                 ax.set_xlim(0.0, 100.0)
             elif "velocity" in vname:

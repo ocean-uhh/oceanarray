@@ -17,9 +17,8 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 
 from ..config import labels
 from ..config import parameters as params
-from . import colorbars, ts
+from . import colorbars, helpers, ts
 from .helpers import VELOCITY_CMAP, deployment_line, legend_below
-from .helpers import symmetric_limit as symmetric_limit  # importable from here too
 from .primitives import date_axis, pcolormesh_panel
 from .timeseries import _label_line_ends, _mark_deployments
 
@@ -148,13 +147,16 @@ def _pressure_crop(
 
 
 def _panel_scale(panel: dict, data: np.ndarray) -> tuple:
-    """Return ``(vmin, vmax, extend)`` of a section panel: its ±limit and its colorbar ends."""
+    """Return ``(vmin, vmax, extend)`` of a section panel: its ±limit and the ends its data pass.
+
+    Every panel shows arrows where its data pass its limits: a ``limit`` panel at
+    ±limit, any other at the colorbar's default percentiles.
+    """
     limit = panel.get("limit")
     vmin, vmax = (-limit, limit) if limit is not None else (None, None)
-    if not panel.get("arrows"):
-        return vmin, vmax, "neither"
     bounds, _ = colorbars.colorbar_norm(data, vmin=vmin, vmax=vmax)
-    return vmin, vmax, colorbars.colorbar_extend(data, bounds[0], bounds[-1])
+    _, extend = colorbars.cut_norm(bounds, data)
+    return vmin, vmax, extend
 
 
 def draw_site_sections(
@@ -185,10 +187,10 @@ def draw_site_sections(
     panels : sequence of dict
         One per panel: ``data`` (``(time, pressure)``), ``title``, ``units``,
         ``cmap``, and optionally ``limit`` (draw symmetric about zero, ±limit),
-        ``arrows`` (bool: colorbar arrows at the ends the data pass),
         ``instruments`` (the pressures of the instruments measuring the
         variable, on ``(time, n)``) and ``isopycnals`` (bool: overlay
-        *isopycnals*).
+        *isopycnals*). Every panel's colorbar shows arrows at the ends its data
+        pass its limits.
     time, pressure : numpy.ndarray
         The sections' axes (the bins' centers).
     time_edges : numpy.ndarray
@@ -372,7 +374,10 @@ def draw_site_profiles(
     return fig
 
 
-#: Released names now in :mod:`.ts`: each still imports, warning, until 0.8.0.
+#: Released names that moved, each still importing with a warning until 0.8.0:
+#: ``draw_site_ts`` to :mod:`.ts`, ``symmetric_limit`` to :mod:`.helpers`.
 __getattr__ = _deprecated.moved_names(
-    __name__, {"draw_site_ts": lambda: ts.fig_ts_profiles}
+    __name__,
+    {"draw_site_ts": lambda: ts.fig_ts_profiles},
+    moved={"symmetric_limit": helpers},
 )

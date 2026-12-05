@@ -540,7 +540,8 @@ def _velocity_panel_style(
         bounds, norm = colorbar_norm(vmin=-div_abs_max, vmax=div_abs_max)
         return bounds, norm, VELOCITY_CMAP, unit_label("m s-1")
     if var == "current_speed":
-        spd_max = float(np.percentile(finite_vals, 98)) if len(finite_vals) else 1.0
+        hi = params.VELOCITY_PERCENTILES[1]
+        spd_max = float(np.percentile(finite_vals, hi)) if len(finite_vals) else 1.0
         bounds, norm = colorbar_norm(vmin=0.0, vmax=max(spd_max, 1e-4))
         return bounds, norm, "plasma", unit_label("m s-1")
     if var == "current_direction":
@@ -556,8 +557,9 @@ def _velocity_panel_style(
         norm = mcolors.BoundaryNorm(bounds, cmap.N)
         return bounds, norm, cmap, unit_label("degrees")
     if var == "bin_pressure":
-        p_lo = float(np.percentile(finite_vals, 2)) if len(finite_vals) else 0.0
-        p_hi = float(np.percentile(finite_vals, 98)) if len(finite_vals) else 1000.0
+        lo, hi = params.VELOCITY_PERCENTILES
+        p_lo = float(np.percentile(finite_vals, lo)) if len(finite_vals) else 0.0
+        p_hi = float(np.percentile(finite_vals, hi)) if len(finite_vals) else 1000.0
         bounds, norm = colorbar_norm(vmin=p_lo, vmax=p_hi)
         return bounds, norm, "PuRd", unit_label("dbar")
     # Unknown variable — fall back to diverging

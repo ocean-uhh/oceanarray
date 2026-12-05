@@ -14,7 +14,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import matplotlib.colors as mcolors
 import numpy as np
 import pandas as pd
 
@@ -38,7 +37,12 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 from ..config import labels
 from ..config import parameters as params
 from ..config.unit_tables import unit_label
-from .colorbars import colorbar_extend, colorbar_norm, nice_colorbar_ticks
+from .colorbars import (
+    colorbar_norm,
+    cut_norm,
+    direction_ticks,
+    nice_colorbar_ticks,
+)
 from .helpers import (
     DEPLOYMENT_BOUNDARY,
     OKABE_ITO,
@@ -394,13 +398,10 @@ def draw_grid_velocity_stacked(  # noqa: C901
         fields["current_speed"], fields["current_direction"] = spd, dirn
     if scale is None:
         scale = hydro_scale(ds) or section_scale(pressure, list(fields.values()))
-    vmax = symmetric_limit(*(fields[v] for v in components))
+    pooled = np.concatenate([fields[v].ravel() for v in components])
+    vmax = symmetric_limit(pooled)
     bounds, norm, cmap, _ = _velocity_panel_style("east_velocity", np.array([]), vmax)
-    extend = colorbar_extend(
-        np.concatenate([fields[v].ravel() for v in components]), bounds[0], bounds[-1]
-    )
-    if extend != "neither":
-        norm = mcolors.BoundaryNorm(bounds, ncolors=256, extend=extend)
+    norm, extend = cut_norm(bounds, pooled)
 
     panels = list(fields)
     h = scale.height_in(extent)
@@ -423,18 +424,14 @@ def draw_grid_velocity_stacked(  # noqa: C901
         else:
             finite = data[np.isfinite(data)]
             b_own, n_own, c_own, label = _velocity_panel_style(var, finite, vmax)
-            own_extend = (
-                colorbar_extend(finite, b_own[0], b_own[-1])
-                if var == "current_speed"
-                else "neither"
-            )
-            if own_extend != "neither":
-                n_own = mcolors.BoundaryNorm(b_own, ncolors=256, extend=own_extend)
+            own_extend = "neither"
+            if var == "current_speed":
+                n_own, own_extend = cut_norm(b_own, finite)
             own = ax.pcolormesh(
                 time, pressure, data, shading="nearest", cmap=c_own, norm=n_own
             )
             ticks = (
-                [0, 90, 180, 270, 360]
+                direction_ticks()
                 if var == "current_direction"
                 else nice_colorbar_ticks(float(b_own[0]), float(b_own[-1]))
             )

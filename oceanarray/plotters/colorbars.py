@@ -170,6 +170,34 @@ def nice_colorbar_ticks(vmin: float, vmax: float, *, max_ticks: int = 6) -> np.n
     return ticks[(ticks >= vmin) & (ticks <= vmax)]
 
 
+#: Tick steps for compass directions, in degrees, finest first.
+DIRECTION_TICK_STEPS = (10, 30, 45, 90, 180)
+
+
+def direction_ticks(
+    vmin: float = 0.0, vmax: float = 360.0, *, max_ticks: int = 6
+) -> np.ndarray:
+    """Return at most *max_ticks* direction ticks in ``[vmin, vmax]``, on a step of 10, 30, 45, 90 or 180°.
+
+    Parameters
+    ----------
+    vmin, vmax : float, optional
+        Range in degrees; default the whole circle.
+    max_ticks : int, optional
+        Most ticks.
+
+    Returns
+    -------
+    numpy.ndarray
+        The ticks, on the finest step that keeps them within *max_ticks*.
+    """
+    for step in DIRECTION_TICK_STEPS:
+        ticks = np.arange(np.ceil(vmin / step) * step, vmax + 1e-9, step)
+        if ticks.size <= max_ticks:
+            return ticks
+    return ticks
+
+
 def colorbar_norm(
     data: np.ndarray | None = None,
     *,
@@ -222,3 +250,28 @@ def colorbar_norm(
     bounds = nice_colorbar_bounds(float(vmin), float(vmax), n=n)
     norm = mcolors.BoundaryNorm(bounds, ncolors=256)
     return bounds, norm
+
+
+def cut_norm(bounds: np.ndarray, values: Any) -> tuple[mcolors.BoundaryNorm, str]:
+    """Return ``(norm, extend)`` for *bounds*, the norm carrying the ends *values* pass.
+
+    The one place that pairs a :class:`~matplotlib.colors.BoundaryNorm` with the
+    :func:`colorbar_extend` of its mapped values, so a mesh clips exactly where its
+    colorbar shows an arrow.
+
+    Parameters
+    ----------
+    bounds : numpy.ndarray
+        Discrete colour boundaries (from :func:`nice_colorbar_bounds`).
+    values : array_like
+        The mapped values; set which ends get an arrow.
+
+    Returns
+    -------
+    norm : matplotlib.colors.BoundaryNorm
+        With ``extend`` baked in.
+    extend : str
+        ``"neither"``, ``"min"``, ``"max"`` or ``"both"``.
+    """
+    extend = colorbar_extend(values, float(bounds[0]), float(bounds[-1]))
+    return mcolors.BoundaryNorm(bounds, ncolors=256, extend=extend), extend
