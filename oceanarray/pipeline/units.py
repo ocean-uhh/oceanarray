@@ -66,7 +66,7 @@ def _canonical_units_for(
 UNITS_LEDGER_ATTR = "units_converted"
 
 
-def to_canonical_units(
+def to_canonical_units(  # noqa: C901
     ds: xr.Dataset,
     *,
     tables: Tables = TABLES,
@@ -99,16 +99,6 @@ def to_canonical_units(
     UnitsError
         A registered variable has no units or an unrecognised spelling.
     """
-    return _canonicalise_units(ds, tables=tables, stage=stage)
-
-
-def _canonicalise_units(  # noqa: C901
-    ds: xr.Dataset,
-    *,
-    tables: Tables = TABLES,
-    stage: int | str | None = None,
-) -> xr.Dataset:
-    """Implement :func:`to_canonical_units`."""
     sn_map = _canonical_by_standard_name()  # built once per call, not per variable
     changed: dict[str, dict[str, object]] = {}
     for var in list(ds.variables):

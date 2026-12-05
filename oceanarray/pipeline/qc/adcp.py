@@ -243,19 +243,6 @@ def apply_adcp_velocity_qc(
     -------
     xarray.Dataset
     """
-    return _apply_adcp_velocity_qc(
-        ds, gr_cfg, prcnt_gd_bad, prcnt_gd_suspect, error_vel_threshold
-    )
-
-
-def _apply_adcp_velocity_qc(
-    ds: xr.Dataset,
-    gr_cfg: dict[str, Any],
-    prcnt_gd_bad: float,
-    prcnt_gd_suspect: float,
-    error_vel_threshold: float,
-) -> xr.Dataset:
-    """Apply QC to ADCP 2D velocity variables; see :func:`apply_adcp_velocity_qc`."""
     # 1. Gross-range on each ENU velocity component independently.
     #    Flags only reflect whether that component's value is out of range.
     for varname in ("east_velocity", "north_velocity", "up_velocity"):

@@ -253,19 +253,6 @@ def interpolate_pressure(
     -------
     tuple of (xarray.Dataset, str)
     """
-    return _interpolate_pressure(
-        ds, target_info, sources, target_time, pressure_bad_flag
-    )
-
-
-def _interpolate_pressure(
-    ds: xr.Dataset,
-    target_info: dict[str, Any],
-    sources: list[dict[str, Any]],
-    target_time: np.ndarray,
-    pressure_bad_flag: bool,
-) -> tuple[xr.Dataset, str]:
-    """Implement :func:`interpolate_pressure`."""
     if len(target_time) == 0:
         return ds, "no data"
 
@@ -414,14 +401,6 @@ def compute_adcp_bin_pressure(
         lat,
         required="latitude",
     )
-    return _compute_adcp_bin_pressure(ds, latitude)
-
-
-def _compute_adcp_bin_pressure(
-    ds: xr.Dataset,
-    lat: float,
-) -> xr.Dataset:
-    """Implement :func:`compute_adcp_bin_pressure`."""
     import gsw
 
     from oceanarray.config import parameters as params
@@ -514,7 +493,7 @@ def _compute_adcp_bin_pressure(
     range_vert = range_m[np.newaxis, :]
     if tilt is not None:
         range_vert = range_vert * np.cos(tilt)[:, np.newaxis]
-    dp = gsw.p_from_z(-range_vert, lat)
+    dp = gsw.p_from_z(-range_vert, latitude)
     bin_p = p_trans[:, np.newaxis] + sign * dp  # (time, N_BINS)
 
     ds["bin_pressure"] = xr.Variable(
@@ -525,7 +504,7 @@ def _compute_adcp_bin_pressure(
             "units": "dbar",
             "comment": (
                 f"transducer pressure + sign({orientation}-looking) × "
-                f"gsw.p_from_z(-range×cos(tilt), lat={lat:.2f}°); "
+                f"gsw.p_from_z(-range×cos(tilt), lat={latitude:.2f}°); "
                 f"tilt_correction={tilt_correction}"
             ),
             "tilt_correction": tilt_correction,
@@ -539,6 +518,6 @@ def _compute_adcp_bin_pressure(
         _extra = f", tilt median={np.nanmedian(_td):.1f}° max={np.nanmax(_td):.1f}°"
     log.info(
         f"  ADCP bin_pressure: {ds['range'].size} bins, "
-        f"orientation={orientation}, lat={lat:.2f}°, {tilt_correction}{_extra}"
+        f"orientation={orientation}, lat={latitude:.2f}°, {tilt_correction}{_extra}"
     )
     return ds
