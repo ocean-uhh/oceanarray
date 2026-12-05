@@ -19,6 +19,7 @@ _MICROCAT = (
     _PROC / "egM2_concat" / "egM2_2018" / "microcat" / "egM2_2018_13220_stage3.nc"
 )
 _STACK = _PROC / "dune2_1_2026" / "dune2_1_2026_stack.nc"
+_GRID = _PROC / "dune2_1_2026" / "dune2_1_2026_grid.nc"
 
 
 def _dots(fig: plt.Figure) -> int:
@@ -100,9 +101,7 @@ def test_the_heatmap_puts_its_bounds_in_record():
 @pytest.mark.parametrize(
     ("module", "old", "new"),
     [
-        ("oceanarray.plotters.ts", "draw_ts_diagram", "fig_ts_diagram"),
         ("oceanarray.plotters.ts", "draw_stack_ts_diagram", "fig_ts_diagram"),
-        ("oceanarray.plotters.ts", "draw_grid_ts_diagram", "fig_ts_heatmap"),
         ("oceanarray.plotters.ts", "draw_ts_by_deployment", "fig_ts_by_deployment"),
         (
             "oceanarray.plotters.ts",
@@ -111,9 +110,7 @@ def test_the_heatmap_puts_its_bounds_in_record():
         ),
         ("oceanarray.plotters.ts", "draw_ts_medians", "fig_ts_medians"),
         ("oceanarray.plotters.site", "draw_site_ts", "fig_ts_profiles"),
-        ("oceanarray.plotters", "draw_ts_diagram", "fig_ts_diagram"),
         ("oceanarray.plotters", "draw_stack_ts_diagram", "fig_ts_diagram"),
-        ("oceanarray.plotters", "draw_grid_ts_diagram", "fig_ts_heatmap"),
     ],
 )
 def test_an_old_figure_name_warns_and_is_the_new_function(module, old, new):
@@ -123,3 +120,17 @@ def test_an_old_figure_name_warns_and_is_the_new_function(module, old, new):
         got = getattr(importlib.import_module(module), old)
     assert got is getattr(ts, new)
     assert old not in vars(importlib.import_module(module))
+
+
+def test_the_renamed_figures_keep_their_old_call_shapes():
+    """draw_ts_diagram opens a path and marks flags; draw_grid_ts_diagram returns (fig, bounds)."""
+    rec: dict = {}
+    with pytest.warns(DeprecationWarning):
+        fig = ts.draw_ts_diagram(_MICROCAT, record=rec)
+    assert fig is not None
+    assert "counts" in rec
+    plt.close(fig)
+    with pytest.warns(DeprecationWarning):
+        fig, bounds = ts.draw_grid_ts_diagram(xr.load_dataset(_GRID), 40)
+    assert {"t_lim", "s_lim", "o2_lim"} <= set(bounds)
+    plt.close(fig)

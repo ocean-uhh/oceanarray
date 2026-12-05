@@ -27,7 +27,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 - One T-S figure, `plotters.ts.fig_ts_diagram`, for the instrument and stack pages: masked, with the stack's limits, color range and dots; `flag_sources=` marks flags (#NNN).
 - The instrument page's T-S figure spans every value, flagged ones included (`full_range=True`), so marked points stay in view (#NNN).
-- Instrument page T-S: flag-4 values leave the dots and counts but stay marked; without pressure, one color and no colorbar instead of coloring by sample number (#NNN).
+- Instrument page T-S: flag-4 values leave the dots and counts but stay marked, and suspect values now reach the O₂ panel too; without pressure, one color and no colorbar instead of coloring by sample number (#NNN).
 - `fig_ts_by_deployment` and `fig_ts_points_by_deployment` take their axis limits from the 1st to 99th percentile, as the stack does, not the full range (#NNN).
 - `fig_ts_heatmap` returns the figure and puts the bounds in `record=`; `draw_site_ts` moved to `plotters.ts` as `fig_ts_profiles` (#NNN).
 - T-S figures pass their σθ function straight to `draw_ts_contours`; new element `ts_panels.draw_ts_flags` (#NNN).
@@ -62,7 +62,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 - Import rules are checked in CI by `lint-imports` (contracts in `pyproject.toml`), docstring examples run as doctests, and `AGENTS.md` points coding assistants to the developer guide (#156).
 - Every figure and the instrument summary hide flagged values by the `mask_flags` rule (default 4), like the grid: suspect (3) values are now drawn on instrument pages and on stacks without a recorded rule, and the Stack cat page marks them with black dots as the stack page does. Re-run the report to apply (#155).
 - Mooring check: warns when a recovery clock correction is over 120 s from the mooring median (`CLOCK_DRIFT_OUTLIER_SECONDS`), and errors on a non-numeric `clock_offset`/`clock_drift_seconds` (#157).
-- Report figures: line ends stop at the data (butt) and corners are sharp (miter), from ctdcast's shared report style; `plot_ts_profiles` loses `solid_capstyle=` (#NNN).
+- Report figures: line ends stop at the data (butt) and corners are sharp (miter), from ctdcast's shared report style; `plot_ts_profiles` loses `solid_capstyle=` (#190).
 
 ### Deprecated
 

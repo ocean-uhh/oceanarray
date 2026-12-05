@@ -22,6 +22,7 @@ from .colorbars import (
     nice_colorbar_ticks,
     unit_colorbar,
 )
+from .helpers import FLAG_SOURCES, as_dataset
 from .helpers import QC_MARKER as _QC_MARKER
 from .primitives import plot_title, square_axes_grid
 from .ts_panels import (
@@ -329,7 +330,7 @@ def fig_ts_diagram(
         plot_ts_scatter(axes[0], x, y, s=2, alpha=0.4, **axis_labels)
         plot_title(axes[0], "T-S")
     counts = None
-    # The dots and counts show what masking keeps; the marks, every flagged value.
+    # The dots and heat map show what masking keeps; the marks, every flagged value.
     if flag_sources is not None:
         flags = _worse_flags(ds, S.size, flag_sources)
         flags[~(np.isfinite(S) & np.isfinite(T))] = 1
@@ -1043,6 +1044,27 @@ def _draw_sigma0_contours(
     return None
 
 
+def _draw_ts_diagram(
+    nc_path: Any, *, flag_sources: tuple[str, ...] | None = None, **kwargs: Any
+) -> plt.Figure | None:
+    """Adapt the released ``draw_ts_diagram(nc_path)`` call to :func:`fig_ts_diagram`."""
+    return fig_ts_diagram(
+        as_dataset(nc_path),
+        flag_sources=flag_sources or FLAG_SOURCES,
+        full_range=True,
+        **kwargs,
+    )
+
+
+def _draw_grid_ts_diagram(
+    ds: Any, n_bins: int = 60, **kwargs: Any
+) -> tuple[plt.Figure, dict] | None:
+    """Adapt the released ``draw_grid_ts_diagram`` (returned ``(fig, bounds)``) to :func:`fig_ts_heatmap`."""
+    bounds: dict = {}
+    fig = fig_ts_heatmap(ds, n_bins=n_bins, record=bounds, **kwargs)
+    return None if fig is None else (fig, bounds)
+
+
 #: Released names now private, moved or renamed: each still imports, warning, until 0.8.0.
 __getattr__ = _deprecated.moved_names(
     __name__,
@@ -1050,9 +1072,9 @@ __getattr__ = _deprecated.moved_names(
         "SigmaContours": lambda: _SigmaContours,
         "sigma0_contours": lambda: _sigma0_contours,
         "draw_sigma0_contours": lambda: _draw_sigma0_contours,
-        "draw_ts_diagram": lambda: fig_ts_diagram,
+        "draw_ts_diagram": lambda: _draw_ts_diagram,
         "draw_stack_ts_diagram": lambda: fig_ts_diagram,
-        "draw_grid_ts_diagram": lambda: fig_ts_heatmap,
+        "draw_grid_ts_diagram": lambda: _draw_grid_ts_diagram,
         "draw_ts_by_deployment": lambda: fig_ts_by_deployment,
         "draw_ts_points_by_deployment": lambda: fig_ts_points_by_deployment,
         "draw_ts_medians": lambda: fig_ts_medians,

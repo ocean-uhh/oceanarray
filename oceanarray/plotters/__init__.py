@@ -87,7 +87,12 @@ from oceanarray.plotters.timeseries import (
 # ---------------------------------------------------------------------------
 # fig_* functions — T-S
 # ---------------------------------------------------------------------------
-from oceanarray.plotters.ts import fig_ts_diagram, fig_ts_heatmap
+from oceanarray.plotters.ts import (
+    _draw_grid_ts_diagram,
+    _draw_ts_diagram,
+    fig_ts_diagram,
+    fig_ts_heatmap,
+)
 
 __all__ = [
     # draw_* — current meters (Figure per dataset)
@@ -144,8 +149,8 @@ __all__ = [
 __getattr__ = _deprecated.moved_names(
     __name__,
     {
-        "draw_ts_diagram": lambda: fig_ts_diagram,
+        "draw_ts_diagram": lambda: _draw_ts_diagram,
         "draw_stack_ts_diagram": lambda: fig_ts_diagram,
-        "draw_grid_ts_diagram": lambda: fig_ts_heatmap,
+        "draw_grid_ts_diagram": lambda: _draw_grid_ts_diagram,
     },
 )
