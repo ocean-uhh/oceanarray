@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
-from oceanarray import _deprecated, logger
+from oceanarray import _deprecated
 from oceanarray.config import parameters as params
 from oceanarray.physics import flow_direction
 
@@ -58,7 +58,6 @@ def apply_beam_to_enu(
     latitude: float | None = None,
     longitude: float | None = None,
     latlon_source: str = "unknown",
-    log_fn: Any = None,
     *,
     lat: float | None = None,
     lon: float | None = None,
@@ -83,8 +82,6 @@ def apply_beam_to_enu(
         Deployment longitude, for the declination.
     latlon_source : str, optional
         Where lat/lon came from (an unknown position is recorded).
-    log_fn : callable, optional
-        Deprecated (removed in 0.7.0): configure logging instead.
     lat : float, optional
         Deprecated name of *latitude*; removed in 0.8.0.
     lon : float, optional
@@ -106,8 +103,7 @@ def apply_beam_to_enu(
         lon,
         required="longitude",
     )
-    with logger.deprecated_log_fn(log_fn):
-        return _beam_to_enu(ds, entry, latitude, longitude, latlon_source)
+    return _beam_to_enu(ds, entry, latitude, longitude, latlon_source)
 
 
 def _beam_to_enu(  # noqa: C901
@@ -117,7 +113,7 @@ def _beam_to_enu(  # noqa: C901
     lon: float,
     latlon_source: str = "unknown",
 ) -> xr.Dataset:
-    """Implement :func:`apply_beam_to_enu` (without ``log_fn``)."""
+    """Implement :func:`apply_beam_to_enu`."""
     coord_sys = ds.attrs.get("coordinate_system", "ENU")
     if coord_sys == "UNK":
         log.warning(
@@ -278,7 +274,6 @@ def apply_declination_to_enu(
     latitude: float | None = None,
     longitude: float | None = None,
     latlon_source: str = "unknown",
-    log_fn: Any = None,
     *,
     lat: float | None = None,
     lon: float | None = None,
@@ -299,8 +294,6 @@ def apply_declination_to_enu(
         Deployment longitude, for the declination.
     latlon_source : str, optional
         Where lat/lon came from (an unknown position is recorded).
-    log_fn : callable, optional
-        Deprecated (removed in 0.7.0): configure logging instead.
     lat : float, optional
         Deprecated name of *latitude*; removed in 0.8.0.
     lon : float, optional
@@ -322,8 +315,7 @@ def apply_declination_to_enu(
         lon,
         required="longitude",
     )
-    with logger.deprecated_log_fn(log_fn):
-        return _declination_to_enu(ds, latitude, longitude, latlon_source)
+    return _declination_to_enu(ds, latitude, longitude, latlon_source)
 
 
 def _declination_to_enu(
@@ -332,7 +324,7 @@ def _declination_to_enu(
     lon: float,
     latlon_source: str = "unknown",
 ) -> xr.Dataset:
-    """Implement :func:`apply_declination_to_enu` (without ``log_fn``)."""
+    """Implement :func:`apply_declination_to_enu`."""
     if "magnetic_declination" in ds.attrs:
         return ds  # already applied
     if "originator_magnetic_declination" in ds.attrs:

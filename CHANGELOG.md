@@ -9,6 +9,8 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Added
 
+- `cruise_source` in a mooring YAML says where the cruise came from; stage 1 writes it beside the cruise, as for the other `<field>_source` keys (#NNN).
+- `institution` in a mooring YAML is a known key; `oceanarray export` writes it as the `institution` global attribute (#NNN).
 - Public `oceanarray.paths.PathLike` type alias (`str | os.PathLike[str]`) for a path argument (#192).
 - `plotters.colorbars` holds the colorbar helpers (`colorbar_norm`, `nice_colorbar_bounds`, `nice_colorbar_ticks`, `unit_colorbar`); `colorbar_norm(percentiles=)` sets the data percentiles (#187).
 - Developer guide: `fig_`, `plot_` and `draw_` names for figures, panels and elements, and the argument names of panel functions (#187).
@@ -28,6 +30,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 - Velocity sections (ADCP, grid, site) use `RdBu_r`, one ± limit at the 2nd/98th percentile; every site-section colorbar (velocity, temperature, salinity, anomaly) shows end arrows only where its data pass its limits (#193).
 - Direction scales (current direction colorbars, heading axes) tick on a compass step of 10, 30, 45, 90 or 180° (`plotters.ticks.direction_ticks`); round ticks come from `plotters.ticks.nice_ticks`, which replaces `nice_colorbar_ticks` (#193).
+- An unknown top-level key in a mooring YAML is an ERROR (was a WARNING); `validate` and `mooring.load` refuse it (#NNN).
 - One T-S figure, `plotters.ts.fig_ts_diagram`, for the instrument and stack pages; flagged values stay marked (suspect ones now on the O₂ panel) and a no-pressure file is drawn in one color (#191).
 - The three by-deployment T-S figures are one `fig_ts_by_deployment`; `show=` picks outlines, points or medians, with 1st–99th-percentile limits like the stack (#191).
 - Colorbars drawn by `plotters.colorbars.unit_colorbar` get end triangles only where the plotted values pass the color limits (`colorbar_extend`) (#189).
@@ -101,6 +104,16 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 - `config.parameters.QC_BAD_FLAGS` (figures hide flags by the `mask_flags` rule: `pipeline.masking.masked` / `flagged`) and the unused `percent_good_qc_var` argument of `draw_adcp_progressive_vector`.
 - Unused helpers and constants: `plotters.diagnostic.draw_knockdown_pressure` (not drawn on any page), `plotters.flags.worst_flags`, `paths.product_glob`, `mooring.REQUIRED_KEYS`, `readers.rodb.RODB_EXTENSIONS` and `config.parameters` `INSTRUMENT_COLORS`, `FIGURE_SIZE_TALL`, `SIGMA_CONTOUR_LEVELS`.
+- Four names in `oceanarray.legacy.__all__` that no module defined (`process_instrument`, `process_microcat`, `convert_to_oceansites`, `load_os_config`) (#NNN).
+- The names renamed in 0.6.0: `oceanarray.parameters`, `validate_mooring_yaml`, `inspect.vars`/`attrs`, `plotters.timeseries.draw_grid`, `legacy.process_rodb.normalize_*` (#NNN).
+- The stage classes `MooringProcessor`, `Stage2Processor`, `Stage3Processor`, `MooringStacker`, `MooringGridder`: use `process` and `run` (#NNN).
+- `process(name, stage, proc_dir=...)` with `pipeline.Stage`, `STAGES` and `resolve_stage`; `process --stage stack|grid` and its stack/grid flags (#NNN).
+- The CLI spellings renamed in 0.6.0: `--serial`, `--dt`, `report -i/-s/-g/-A`, `process --report`, `stamp --stage`, `export --overwrite`, `plot`'s three, `concat --slope-angle` (#NNN).
+- `log_fn=` on the transforms, and `logger.enable_logging`/`disable_logging` (#NNN).
+- `grid(slope_angle=)` and `grid_site(slope_angle=)` (#NNN).
+- The mooring YAML's `directory:` raw-root override; `validate` reports the key as an ERROR (#NNN).
+- Reading a stage file without a `processing_stage` marker: it is refused; `oceanarray stamp --declare N` marks it (#NNN).
+- Reading `InstrDepth` and `serial_number` (files before 0.6.1) as `instrument_depth` and `instrument_serial` (#NNN).
 
 ### Breaking changes
 

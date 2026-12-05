@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
-from oceanarray import _deprecated, logger, physics
+from oceanarray import _deprecated, physics
 from oceanarray.exceptions import MooringError
 from oceanarray.pipeline.qc import set_qc_attrs
 from oceanarray.readers import adcp_geometry
@@ -20,7 +20,7 @@ HAB_THRESHOLD = 2.0  # metres — use near-neighbour below this Δhab
 
 #: Released names that moved out of this module: old name -> the module now holding
 #: it. Each still imports from here, with a DeprecationWarning, until
-#: ``_deprecated.REMOVED_IN_NEXT``.
+#: ``_deprecated.REMOVED_IN``.
 _MOVED: dict[str, ModuleType] = {
     "pressure_from_depth": physics,
     "depth_from_pressure": physics,
@@ -130,7 +130,6 @@ def interp_pressure_for_hab(
     sorted_sources: list[dict[str, Any]],
     target_time: np.ndarray,
     serial: str,
-    log_fn: Any | None = None,
     used: list[dict[str, Any]] | None = None,
 ) -> tuple[np.ndarray, str]:
     """Interpolate pressure for one nominal HAB; return (pressure, method).
@@ -145,8 +144,6 @@ def interp_pressure_for_hab(
         Target datetime64 times.
     serial : str
         Target serial, for the log.
-    log_fn : callable, optional
-        Deprecated (removed in 0.7.0): configure logging instead.
     used : list of dict, optional
         Receives the sources used.
 
@@ -154,10 +151,9 @@ def interp_pressure_for_hab(
     -------
     tuple of (numpy.ndarray, str)
     """
-    with logger.deprecated_log_fn(log_fn):
-        return _interp_pressure_for_hab(
-            hab_t, sorted_sources, target_time, serial, used=used
-        )
+    return _interp_pressure_for_hab(
+        hab_t, sorted_sources, target_time, serial, used=used
+    )
 
 
 def _interp_pressure_for_hab(
@@ -167,7 +163,7 @@ def _interp_pressure_for_hab(
     serial: str,
     used: list[dict[str, Any]] | None = None,
 ) -> tuple[np.ndarray, str]:
-    """Implement :func:`interp_pressure_for_hab` (without ``log_fn``)."""
+    """Implement :func:`interp_pressure_for_hab`."""
     habs = np.array([s["hab"] for s in sorted_sources])
     diffs = np.abs(habs - hab_t)
     nearest_idx = int(np.argmin(diffs))
@@ -234,7 +230,6 @@ def interpolate_pressure(
     sources: list[dict[str, Any]],
     target_time: np.ndarray,
     pressure_bad_flag: bool,
-    log_fn: Any | None = None,
 ) -> tuple[xr.Dataset, str]:
     """Interpolate pressure from *sources* onto the target, per HAB segment; return (ds, method).
 
@@ -253,17 +248,14 @@ def interpolate_pressure(
         ``ds["time"].values``.
     pressure_bad_flag : bool
         Keep the original as ``pressure_orig`` / ``pressure_orig_qc``.
-    log_fn : callable, optional
-        Deprecated (removed in 0.7.0): configure logging instead.
 
     Returns
     -------
     tuple of (xarray.Dataset, str)
     """
-    with logger.deprecated_log_fn(log_fn):
-        return _interpolate_pressure(
-            ds, target_info, sources, target_time, pressure_bad_flag
-        )
+    return _interpolate_pressure(
+        ds, target_info, sources, target_time, pressure_bad_flag
+    )
 
 
 def _interpolate_pressure(
@@ -273,7 +265,7 @@ def _interpolate_pressure(
     target_time: np.ndarray,
     pressure_bad_flag: bool,
 ) -> tuple[xr.Dataset, str]:
-    """Implement :func:`interpolate_pressure` (without ``log_fn``)."""
+    """Implement :func:`interpolate_pressure`."""
     if len(target_time) == 0:
         return ds, "no data"
 
@@ -380,7 +372,6 @@ def _interpolate_pressure(
 def compute_adcp_bin_pressure(
     ds: xr.Dataset,
     latitude: float | None = None,
-    log_fn: Any = None,
     *,
     lat: float | None = None,
 ) -> xr.Dataset:
@@ -393,8 +384,6 @@ def compute_adcp_bin_pressure(
         face) and ``orientation_yaml`` or ``orientation_instrument``.
     latitude : float
         Latitude (°N), for ``gsw.p_from_z``.
-    log_fn : callable, optional
-        Deprecated (removed in 0.7.0): configure logging instead.
     lat : float, optional
         Deprecated name of *latitude*; removed in 0.8.0.
 
@@ -425,15 +414,14 @@ def compute_adcp_bin_pressure(
         lat,
         required="latitude",
     )
-    with logger.deprecated_log_fn(log_fn):
-        return _compute_adcp_bin_pressure(ds, latitude)
+    return _compute_adcp_bin_pressure(ds, latitude)
 
 
 def _compute_adcp_bin_pressure(
     ds: xr.Dataset,
     lat: float,
 ) -> xr.Dataset:
-    """Implement :func:`compute_adcp_bin_pressure` (without ``log_fn``)."""
+    """Implement :func:`compute_adcp_bin_pressure`."""
     import gsw
 
     from oceanarray.config import parameters as params
