@@ -7,6 +7,8 @@ tier 3 ``reports._plots`` (path in, base64 out). ``animation`` writes GIFs.
 ``process --plot`` until a file-oriented ``oceanarray plot <file>`` replaces them.
 """
 
+from oceanarray import _deprecated
+
 # ---------------------------------------------------------------------------
 # CLI quick-look functions — stay until the file-oriented `oceanarray plot <file>`
 # replaces them; _cli_legacy.py is deleted then. Do not add entries.
@@ -83,13 +85,9 @@ from oceanarray.plotters.timeseries import (
 )
 
 # ---------------------------------------------------------------------------
-# draw_* functions — T-S
+# fig_* functions — T-S
 # ---------------------------------------------------------------------------
-from oceanarray.plotters.ts import (
-    draw_grid_ts_diagram,
-    draw_stack_ts_diagram,
-    draw_ts_diagram,
-)
+from oceanarray.plotters.ts import fig_ts_diagram, fig_ts_heatmap
 
 __all__ = [
     # draw_* — current meters (Figure per dataset)
@@ -129,10 +127,9 @@ __all__ = [
     "draw_windows",
     "draw_data_histogram",
     "draw_velocity_iqr_profile",
-    # draw_* — T-S
-    "draw_ts_diagram",
-    "draw_stack_ts_diagram",
-    "draw_grid_ts_diagram",
+    # fig_* — T-S
+    "fig_ts_diagram",
+    "fig_ts_heatmap",
     # draw_* — isopycnal
     "draw_isopycnal_ts",
     "draw_isopycnal_coverage",
@@ -142,3 +139,13 @@ __all__ = [
     "draw_aquadopp_raw",
     "draw_mooring_timeseries",
 ]
+
+#: Released names now renamed: each still imports, warning, until 0.8.0.
+__getattr__ = _deprecated.moved_names(
+    __name__,
+    {
+        "draw_ts_diagram": lambda: fig_ts_diagram,
+        "draw_stack_ts_diagram": lambda: fig_ts_diagram,
+        "draw_grid_ts_diagram": lambda: fig_ts_heatmap,
+    },
+)

@@ -25,6 +25,12 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Changed
 
+- One T-S figure, `plotters.ts.fig_ts_diagram`, for the instrument and stack pages: masked, with the stack's limits, color range and dots; `flag_sources=` marks flags (#NNN).
+- The instrument page's T-S figure spans every value, flagged ones included (`full_range=True`), so marked points stay in view (#NNN).
+- Instrument page T-S: flag-4 values leave the dots and counts but stay marked; without pressure, one color and no colorbar instead of coloring by sample number (#NNN).
+- `fig_ts_by_deployment` and `fig_ts_points_by_deployment` take their axis limits from the 1st to 99th percentile, as the stack does, not the full range (#NNN).
+- `fig_ts_heatmap` returns the figure and puts the bounds in `record=`; `draw_site_ts` moved to `plotters.ts` as `fig_ts_profiles` (#NNN).
+- T-S figures pass their σθ function straight to `draw_ts_contours`; new element `ts_panels.draw_ts_flags` (#NNN).
 - Colorbars drawn by `plotters.colorbars.unit_colorbar` get end triangles only where the plotted values pass the color limits (`colorbar_extend`) (#189).
 - T-S figures share one layout, `plotters.ts.ts_axes`: square panels, colorbar strips on the right, top and right axes off (#189).
 - T-S figures: σ contours solid and thin, behind the data; empty heat-map bins are clear so the contours show through; captions say "Thin lines" (#189).
@@ -60,6 +66,8 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Deprecated
 
+- `plotters.ts.draw_ts_diagram`, `draw_stack_ts_diagram`, `draw_grid_ts_diagram`, `draw_ts_by_deployment`, `draw_ts_points_by_deployment`, `draw_ts_medians` warn until 0.8.0 (#NNN).
+- `plotters.site.draw_site_ts` and `plotters.draw_ts_diagram`, `draw_stack_ts_diagram`, `draw_grid_ts_diagram` warn until 0.8.0; use the `fig_ts_*` names (#NNN).
 - `plotters.ts.sigma0_contours`, `draw_sigma0_contours`, `sigma_contour_levels` and `SIGMA_LABEL_*` (now in `ts_panels`) and `config.parameters.COLORBAR_PLOW`/`PHIGH` warn until 0.8.0 (#187).
 - `colorbar_norm`, `nice_colorbar_bounds`, `nice_colorbar_ticks` and `unit_colorbar` warn when imported from `plotters.primitives`; import them from `plotters.colorbars` (#187).
 - `config.parameters.vlabel`, `vunit` and `config.unit_tables.var_unit_label` warn until 0.8.0; use `config.labels.label_text`, `variable_unit_text`, `registry_label` or `registry_unit` (#185).

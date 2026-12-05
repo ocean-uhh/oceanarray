@@ -20,7 +20,7 @@ import xarray as xr
 from oceanarray.analysis import site
 from oceanarray.config import parameters as params
 from oceanarray.pipeline.concat import cell_deployment, concat
-from oceanarray.plotters import site as site_plots
+from oceanarray.plotters import ts
 
 _FIX = Path(__file__).parent.parent / "fixtures" / "proc"
 _EGM2 = ("egM2_2016", "egM2_2018")
@@ -151,7 +151,7 @@ def test_isopycnal_labels_name_their_reference(flmb_site):
     names = [str(n) for n in flmb_site["deployment_name"].values]
     lat = float(flmb_site.attrs.get("latitude", 59.71547))
     lon = float(flmb_site.attrs.get("longitude", -39.31479))
-    fig = site_plots.draw_site_ts(
+    fig = ts.fig_ts_profiles(
         th,
         sa,
         names,
@@ -186,9 +186,7 @@ def test_a_pin_within_half_a_step_of_the_curves_end_is_marked_there(flmb_site):
     # a full step below it (outside): only the first is drawn, at the end.
     near, far = deepest + 8.0, deepest + 20.0
     pins_k = [[*pins[0], near, far], *([[]] * (len(names) - 1))]
-    fig = site_plots.draw_site_ts(
-        th, sa, names, None, None, pressure=pressure, pins=pins_k
-    )
+    fig = ts.fig_ts_profiles(th, sa, names, None, None, pressure=pressure, pins=pins_k)
     (circles,) = [ln for ln in fig.axes[0].lines if ln.get_marker() == "o"]
     xs = circles.get_xdata()
     inside = [x for x in pins[0] if pressure[ok].min() - 10 <= x <= deepest + 10]
@@ -219,7 +217,7 @@ def test_ts_points_are_thinned_the_same_way_each_time(flmb_site, monkeypatch):
             ]
         )
 
-    first, second = (ts.draw_ts_points_by_deployment(ds) for _ in range(2))
+    first, second = (ts.fig_ts_points_by_deployment(ds) for _ in range(2))
     a, b = drawn(first), drawn(second)
     assert len(a) <= 200 * ds["deployment_name"].size
     np.testing.assert_array_equal(a, b)
@@ -269,12 +267,12 @@ def test_the_grid_cat_pins_pair_with_their_deployment_by_name(egm2_site, monkeyp
         data=np.array(["egM2_elsewhere", names[1]], dtype=object)
     )
     seen = {}
-    draw = site_plots.draw_site_ts
+    draw = ts.fig_ts_profiles
 
     def spy(*args, **kwargs):
         seen["pins"] = kwargs["pins"]
         return draw(*args, **kwargs)
 
-    monkeypatch.setattr(site_plots, "draw_site_ts", spy)
+    monkeypatch.setattr(ts, "fig_ts_profiles", spy)
     _quiet(_gridcat._figures, grid, stack, helpers.short_names(names), None, False)
     assert seen["pins"] == [[], own[1]]
