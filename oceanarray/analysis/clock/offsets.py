@@ -40,9 +40,8 @@ def load_mooring_instruments(
         Name of the mooring (e.g., 'dsE_1_2018')
     base_dir : str
         Base directory path (currently unused — reserved for future use)
-    proc_dir : str
-        Folder that holds the mooring folders; joined to *mooring_name* as text, so it
-        ends in a path separator
+    proc_dir : str or os.PathLike
+        Folder that holds the mooring folders
     file_suffix : str, optional
         File suffix to use (e.g. '_stage2', '_stage3'), default '_stage2'
     output_path : str, optional
@@ -62,7 +61,7 @@ def load_mooring_instruments(
         output_path,
         required="proc_dir",
     )
-    mooring_dir = proc_dir + mooring_name
+    mooring_dir = str(Path(proc_dir) / mooring_name)
     mooring_path = mooring_dir + "/" + mooring_name + ".mooring.yaml"
 
     mooring_dict = _mooring.load(mooring_path)

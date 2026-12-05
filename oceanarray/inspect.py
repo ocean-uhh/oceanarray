@@ -3,6 +3,7 @@
 Each takes an xarray Dataset or a netCDF path; no plotting involved.
 """
 
+import os
 from typing import Any
 
 import xarray as xr
@@ -10,7 +11,7 @@ from pandas import DataFrame
 
 from oceanarray import _deprecated
 
-_Data = str | xr.Dataset
+_Data = str | os.PathLike[str] | xr.Dataset
 
 
 def variables(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
@@ -18,9 +19,9 @@ def variables(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
 
     Parameters
     ----------
-    ds : str or xarray.Dataset
+    ds : str, os.PathLike or xarray.Dataset
         A path to a netCDF file, or an xarray Dataset.
-    data : str or xarray.Dataset, optional
+    data : str, os.PathLike or xarray.Dataset, optional
         Deprecated name of *ds*; removed in 0.8.0.
 
     Returns
@@ -33,14 +34,14 @@ def variables(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
     ds = _deprecated.resolve_keyword(
         "oceanarray.inspect.variables(data=)", ds, data, required="ds"
     )
-    if isinstance(ds, str):
+    if isinstance(ds, (str, os.PathLike)):
         print(f"information is based on file: {ds}")
         dataset = xr.open_dataset(ds)
     elif isinstance(ds, xr.Dataset):
         print("information is based on xarray Dataset")
         dataset = ds
     else:
-        raise TypeError("Input data must be a file path (str) or an xarray Dataset")
+        raise TypeError("Input data must be a file path or an xarray Dataset")
 
     try:
         info = {}
@@ -57,7 +58,7 @@ def variables(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
             }
     finally:
         # Close only a dataset we opened here, never the caller's.
-        if isinstance(ds, str):
+        if isinstance(ds, (str, os.PathLike)):
             dataset.close()
 
     columns = ["dims", "name", "units", "comment", "standard_name", "dtype"]
@@ -80,9 +81,9 @@ def attributes(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
 
     Parameters
     ----------
-    ds : str or xarray.Dataset
+    ds : str, os.PathLike or xarray.Dataset
         A path to a netCDF file, or an xarray Dataset.
-    data : str or xarray.Dataset, optional
+    data : str, os.PathLike or xarray.Dataset, optional
         Deprecated name of *ds*; removed in 0.8.0.
 
     Returns
@@ -94,14 +95,14 @@ def attributes(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
     ds = _deprecated.resolve_keyword(
         "oceanarray.inspect.attributes(data=)", ds, data, required="ds"
     )
-    if isinstance(ds, str):
+    if isinstance(ds, (str, os.PathLike)):
         print(f"information is based on file: {ds}")
         dataset = xr.open_dataset(ds)
     elif isinstance(ds, xr.Dataset):
         print("information is based on xarray Dataset")
         dataset = ds
     else:
-        raise TypeError("Input data must be a file path (str) or an xarray Dataset")
+        raise TypeError("Input data must be a file path or an xarray Dataset")
 
     try:
         info = {}
@@ -114,7 +115,7 @@ def attributes(ds: _Data | None = None, *, data: _Data | None = None) -> Any:
             }
     finally:
         # Close only a dataset we opened here, never the caller's.
-        if isinstance(ds, str):
+        if isinstance(ds, (str, os.PathLike)):
             dataset.close()
 
     return DataFrame(info).T

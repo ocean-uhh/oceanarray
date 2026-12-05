@@ -490,3 +490,18 @@ def test_report_pages_rejects_an_unknown_page():
 
 def test_paths_from_root_puts_every_folder_under_the_root(tmp_path):
     assert oa.Paths.from_root(tmp_path).proc_dir == tmp_path / "proc"
+
+
+def test_inspect_opens_a_pathlike():
+    """inspect.variables and inspect.attributes open a pathlib.Path as they open a str."""
+    stage1 = AQUADOPP_STAGE1
+    assert inspect.variables(stage1).data.equals(inspect.variables(str(stage1)).data)
+    assert inspect.attributes(stage1).equals(inspect.attributes(str(stage1)))
+
+
+def test_load_mooring_instruments_takes_a_path():
+    """proc_dir may be a Path, with or without a trailing separator."""
+    _equal_arrays(
+        _offsets(proc_dir=PROC / "egM2_concat"),
+        _offsets(proc_dir=f"{PROC / 'egM2_concat'}/"),
+    )
