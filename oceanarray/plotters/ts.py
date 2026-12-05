@@ -626,42 +626,51 @@ def fig_ts_by_deployment(
     plt.Figure or None
         None when no level has enough data.
     """
-    builders = {"outlines": _by_outlines, "points": _by_points, "medians": _by_medians}
-    if show not in builders:
+    from .helpers import legend_below
+
+    kinds = {
+        "outlines": (_outlines_pick, _outlines_draw),
+        "points": (_points_pick, _points_draw),
+        "medians": (_medians_pick, _medians_draw),
+    }
+    if show not in kinds:
         raise ValueError(
             f"show must be 'outlines', 'points' or 'medians', not {show!r}"
         )
     got = _concat_ts(ds, derived)
     if got is None:
         return None
-    return builders[show](ds, got, derived, width_in=width_in, record=record)
-
-
-def _by_outlines(
-    ds: xr.Dataset,
-    got: tuple,
-    derived: DerivedFields | None,
-    *,
-    width_in: float,
-    record: dict | None,
-) -> plt.Figure | None:
-    """Draw an outline and a median per level and deployment."""
-    from .helpers import (
-        deployment_color,
-        deployment_line,
-        deployment_marker,
-        legend_below,
+    pick, draw = kinds[show]
+    picked = pick(ds, got)
+    if picked is None:
+        return None
+    s_lim, t_lim, legend_rows, title, data = picked
+    fig, (ax,), _ = ts_axes(width_in, colorbar=False, legend_rows=legend_rows)
+    _set_limits([ax], s_lim, t_lim)
+    handles, extra = draw(ax, data)
+    sigma0 = got[2]
+    interval = (
+        draw_ts_contours(ax, sigma0) if sigma0 else _note_no_sigma(ax, ds, derived)
     )
+    if record is not None:
+        record.update(sigma_interval=interval, **extra)
+    if legend_rows:
+        legend_below(fig, handles)
+    else:
+        ax.legend(handles=handles, loc="best", fontsize="small")
+    plot_title(ax, title)
+    return fig
 
-    S, T, sigma0, t_label, names, cell_dep = got
+
+def _outlines_pick(ds: xr.Dataset, got: tuple) -> tuple | None:
+    """Return the outlines kind's limits, legend rows, title and (cells, names, n_dep, P, t_label)."""
+    S, T, _sigma0, t_label, names, cell_dep = got
     P = (
         ds["pressure"].values.astype(float)
         if "pressure" in ds and ds["pressure"].shape == T.shape
         else None
     )
-    n_dep = len(names)
-
-    # (k, column, S, T) of every level that is drawn.
+    # (k, column, S, T, ok) of every level that is drawn.
     cells = []
     for j in range(cell_dep.shape[1]):
         for k in np.unique(cell_dep[:, j][cell_dep[:, j] >= 0]):
@@ -678,11 +687,21 @@ def _by_outlines(
     t_med = [float(np.median(c[3])) for c in cells]
     s_lim = _cover(_nice_axis_limits(s_all), s_med)
     t_lim = _cover(_nice_axis_limits(t_all), t_med)
-
-    fig, (ax,), _ = ts_axes(
-        width_in, colorbar=False, legend_rows=_legend_rows({c[0] for c in cells})
+    legend_rows = _legend_rows({c[0] for c in cells})
+    return (
+        s_lim,
+        t_lim,
+        legend_rows,
+        "T-S by deployment",
+        (cells, names, len(names), P, t_label),
     )
-    _set_limits([ax], s_lim, t_lim)
+
+
+def _outlines_draw(ax: plt.Axes, data: tuple) -> tuple[list, dict]:
+    """Draw the outlines and median lines; return the legend handles and ``levels``/``outlines``."""
+    from .helpers import deployment_color, deployment_line, deployment_marker
+
+    cells, names, n_dep, P, t_label = data
     outlines = len(cells) <= TS_MAX_OUTLINES
     if outlines:
         draw_ts_outlines(
@@ -724,28 +743,13 @@ def _by_outlines(
             xlabel=SALINITY_LABEL,
             ylabel=t_label,
         )
-    interval = (
-        draw_ts_contours(ax, sigma0) if sigma0 else _note_no_sigma(ax, ds, derived)
-    )
-    if record is not None:
-        record.update(levels=len(cells), outlines=outlines, sigma_interval=interval)
-    legend_below(fig, _deployment_handles(names, sorted(medians), mec="black", mew=0.4))
-    plot_title(ax, "T-S by deployment")
-    return fig
+    handles = _deployment_handles(names, sorted(medians), mec="black", mew=0.4)
+    return handles, {"levels": len(cells), "outlines": outlines}
 
 
-def _by_points(
-    ds: xr.Dataset,
-    got: tuple,
-    derived: DerivedFields | None,
-    *,
-    width_in: float,
-    record: dict | None,
-) -> plt.Figure | None:
-    """Draw the thinned T-S points, a color per deployment."""
-    from .helpers import deployment_color, deployment_marker, legend_below
-
-    S, T, sigma0, t_label, names, cell_dep = got
+def _points_pick(_ds: xr.Dataset, got: tuple) -> tuple | None:
+    """Return the points kind's limits, legend rows, title and the thinned points by deployment."""
+    S, T, _sigma0, t_label, names, cell_dep = got
     n_dep = len(names)
     rng = np.random.default_rng(TS_POINTS_SEED)
     s_pts, t_pts, k_pts = [], [], []
@@ -763,10 +767,23 @@ def _by_points(
         return None
     k_all = np.concatenate(k_pts)
     order = rng.permutation(s_all.size)
-    fig, (ax,), _ = ts_axes(
-        width_in, colorbar=False, legend_rows=_legend_rows(np.unique(k_all))
+    s_lim = _nice_axis_limits(s_all)
+    t_lim = _nice_axis_limits(t_all)
+    title = f"T-S by deployment (≤ {TS_MAX_POINTS:,} points each)"
+    return (
+        s_lim,
+        t_lim,
+        _legend_rows(np.unique(k_all)),
+        title,
+        (s_all, t_all, k_all, order, names, n_dep, t_label),
     )
-    _set_limits([ax], _nice_axis_limits(s_all), _nice_axis_limits(t_all))
+
+
+def _points_draw(ax: plt.Axes, data: tuple) -> tuple[list, dict]:
+    """Draw the thinned points, a marker-shape at a time; return the legend handles."""
+    from .helpers import deployment_color, deployment_marker
+
+    s_all, t_all, k_all, order, names, n_dep, t_label = data
     # One scatter call per marker shape; points of every deployment interleaved.
     markers = np.array([deployment_marker(k, n_dep) for k in range(n_dep)])
     colors = np.array([deployment_color(k, n_dep) for k in range(n_dep)])
@@ -783,32 +800,13 @@ def _by_points(
             xlabel=SALINITY_LABEL,
             ylabel=t_label,
         )
-    interval = (
-        draw_ts_contours(ax, sigma0) if sigma0 else _note_no_sigma(ax, ds, derived)
-    )
-    if record is not None:
-        record["sigma_interval"] = interval
     used = [k for k in range(n_dep) if (k_all == k).any()]
-    legend_below(fig, _deployment_handles(names, used, ls="none", ms=6))
-    plot_title(ax, f"T-S by deployment (≤ {TS_MAX_POINTS:,} points each)")
-    return fig
+    return _deployment_handles(names, used, ls="none", ms=6), {}
 
 
-def _by_medians(
-    ds: xr.Dataset,
-    got: tuple,
-    derived: DerivedFields | None,
-    *,
-    width_in: float,
-    record: dict | None,
-) -> plt.Figure | None:
-    """Draw the level medians with interquartile whiskers."""
-    from matplotlib.ticker import FormatStrFormatter, MaxNLocator
-
-    from .helpers import deployment_color, deployment_marker
-
-    S, T, sigma0, t_label, names, cell_dep = got
-    n_dep = len(names)
+def _medians_pick(_ds: xr.Dataset, got: tuple) -> tuple | None:
+    """Return the medians kind's full-range limits, legend rows (0: inside), title and rows."""
+    S, T, _sigma0, t_label, names, cell_dep = got
     rows = []
     for j in range(cell_dep.shape[1]):
         t, s = T[:, j], S[:, j]
@@ -827,12 +825,24 @@ def _by_medians(
         return None
     all_s = np.concatenate([[r[1][0], r[1][2]] for r in rows])
     all_t = np.concatenate([[r[2][0], r[2][2]] for r in rows])
-    fig, (ax,), _ = ts_axes(width_in, colorbar=False)
-    _set_limits(
-        [ax],
-        _nice_axis_limits(all_s, plow=0.0, phigh=100.0),
-        _nice_axis_limits(all_t, plow=0.0, phigh=100.0),
+    s_lim = _nice_axis_limits(all_s, plow=0.0, phigh=100.0)
+    t_lim = _nice_axis_limits(all_t, plow=0.0, phigh=100.0)
+    return (
+        s_lim,
+        t_lim,
+        0,
+        "T-S medians (IQR whiskers)",
+        (rows, len(names), t_label, names),
     )
+
+
+def _medians_draw(ax: plt.Axes, data: tuple) -> tuple[list, dict]:
+    """Draw the median whiskers and the three-decimal x-axis; return the legend handles."""
+    from matplotlib.ticker import FormatStrFormatter, MaxNLocator
+
+    from .helpers import deployment_color, deployment_marker
+
+    rows, n_dep, t_label, names = data
     for k, sq, tq in rows:
         # Whiskers from the median to each quartile.
         plot_ts_medians(
@@ -846,26 +856,16 @@ def _by_medians(
             xlabel=SALINITY_LABEL,
             ylabel=t_label,
         )
-    interval = (
-        draw_ts_contours(ax, sigma0) if sigma0 else _note_no_sigma(ax, ds, derived)
-    )
-    if record is not None:
-        record["sigma_interval"] = interval
     ax.xaxis.set_major_locator(MaxNLocator(4))
     ax.xaxis.set_major_formatter(FormatStrFormatter("%.3f"))
-    ax.legend(
-        handles=_deployment_handles(
-            names,
-            sorted({r[0] for r in rows}),
-            ls="none",
-            markeredgecolor="black",
-            markeredgewidth=0.4,
-        ),
-        loc="best",
-        fontsize="small",
+    handles = _deployment_handles(
+        names,
+        sorted({r[0] for r in rows}),
+        ls="none",
+        markeredgecolor="black",
+        markeredgewidth=0.4,
     )
-    plot_title(ax, "T-S medians (IQR whiskers)")
-    return fig
+    return handles, {}
 
 
 def fig_ts_profiles(
