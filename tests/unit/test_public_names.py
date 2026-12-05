@@ -160,7 +160,9 @@ def test_the_masking_functions_warn_and_match_the_new_ones():
     mooring = yaml.safe_load(EGM2_YAML.read_text())
     for old in ("stack_rule", "combine", "union", "rule_words"):
         key = f"oceanarray.pipeline.masking.{old}"
-        with pytest.warns(DeprecationWarning, match=re.escape(_deprecated.message(key))):
+        with pytest.warns(
+            DeprecationWarning, match=re.escape(_deprecated.message(key))
+        ):
             getattr(masking, old)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)

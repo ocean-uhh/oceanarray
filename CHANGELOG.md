@@ -28,7 +28,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Changed
 
-- `oceanarray.mask_rules` is `oceanarray.mask_flags`, its names renamed to match (#NNN).
+- The mask-flag helpers in `oceanarray.mask_flags` say `mask_flags`, not "rule": `stack_rule`→`resolve_stack_mask_flags`, `combine`→`resolve_grid_mask_flags`, `union`→`add_mask_flags`, `rule_words`→`mask_flags_text`, `Rule`→`MaskFlags` (#196).
 - Public path arguments accept any `os.PathLike` (#195).
 - Velocity sections (ADCP, grid, site) use `RdBu_r`, one ± limit at the 2nd/98th percentile; every site-section colorbar (velocity, temperature, salinity, anomaly) shows end arrows only where its data pass its limits (#193).
 - Direction scales (current direction colorbars, heading axes) tick on a compass step of 10, 30, 45, 90 or 180° (`plotters.ticks.direction_ticks`); round ticks come from `plotters.ticks.nice_ticks`, which replaces `nice_colorbar_ticks` (#193).
@@ -50,7 +50,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 - Plain modules no longer define `__all__` (only package `__init__.py` files do); names are imported from where they are defined, e.g. `UnitsError` from `config.unit_tables` (#165).
 - The readers no longer import the pipeline: depth/pressure conversion moved to `oceanarray.physics`, ADCP bin geometry to `readers.adcp_geometry`, `append_history` to `oceanarray.history` (#164).
 - `pressure_from_depth`, `depth_from_pressure`, `ORIGINATOR_BIN_PRESSURE_ATTRS` and `originator_bin_geometry` warn when imported from `oceanarray.pipeline.pressure`, until 0.8.0 (#164).
-- The mask-rule helpers (`resolve_mask_flags`, `stack_rule`, ...) moved to `oceanarray.mask_rules` and the originator flag vocabulary to `oceanarray.originator_flags`, unchanged (#163).
+- The mask-flag helpers (`resolve_mask_flags`, `stack_rule`, ...) moved from `pipeline.masking` to `oceanarray.mask_flags` and the originator flag vocabulary to `oceanarray.originator_flags` (#163).
 - Problems with the user's input raise `OceanarrayError` subclasses: the new `ReaderError` from the readers, `MooringError` for YAML content; both still subclass `ValueError` (#161).
 - Data problems found while reading or reporting are logged as WARNINGs instead of Python `UserWarning`s, so they reach the log files; report progress lines go through logging too (#160).
 - An unreadable file or header is skipped with a WARNING naming the file, no longer silently (#159).
@@ -84,12 +84,14 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 - The verbs' folder keywords (`raw_dir=`, `mooring_dir=`, `out_dir=`, ...), a folder or dict for the YAML, `mooring=` and calls without `paths` warn until 0.8.0; same files as before.
 - `paths.mooring_proc_dir`, `raw_mooring_dir`, `resolve_report_dir`, `resolve_pdf_path`, `require_current_layout`'s `proc_root=`/`mooring=` and the file-name functions' old arguments warn until 0.8.0.
 - `plotters.helpers.masked` and `ruled`, removed without a warning, are back as aliases that warn until 0.8.0: use `pipeline.masking.masked` and `mask_flags.STACK_ATTR in ds.attrs`.
+- The 0.6.2 `oceanarray.pipeline.masking` names (`stack_rule`, `combine`, `union`, `rule_words`, `resolve_mask_flags`, `to_json`, `Rule`, `STACK_ATTR`, ...) warn until 0.8.0; import them from `oceanarray.mask_flags` (#196).
+- `pipeline.attribution.union` is `merge_people`; the old name warns until 0.8.0 (#196).
 - `report(kind=)` warns until 0.8.0: `kind="array"` is `report_array`, `kind="recovery"` is `recovery_table`, and a mooring's pages need no `kind=` (#176).
 - Thirty keywords renamed to say what they carry: the mooring YAML's path is `mooring_path=` (`mooring_paths=`), the array YAML's `array_path=` and its parsed form `array_dict=`, a loaded mooring YAML `mooring_dict=` (`mooring_dicts=`), anything `load` accepts `mooring=`; the old ones warn until 0.8.0. See the 0.7.0 migration page (#174).
 
 ### Fixed
 
-- An invalid `stack: mask_flags` no longer stops the deployment and instrument pages (#NNN).
+- An invalid `stack: mask_flags` no longer stops the deployment and instrument pages (#196).
 - An OceanSITES `HEADING` that carries the attributes of `PRES` loses the pressure `standard_name` and `long_name` along with its units, so a site stack with it grids (#188).
 - Instrument report: an analog channel stored as integers appears in the analog panel; only float channels were shown, so an integer `analog_input` was silently omitted (#186).
 - Figure labels and captions show the unit the data carry, not the registry's: an imported record in cm/s or turbidity in FTU no longer reads m/s or NTU (#185).

@@ -113,28 +113,28 @@ text); the renamed functions otherwise keep the 0.6.2 call.
    :header-rows: 1
    :widths: 50 50
 
-   * - Old name (``oceanarray.pipeline.masking``)
-     - New name (``oceanarray.mask_flags``)
-   * - ``resolve_mask_flags``
-     - ``resolve_mask_flags``
-   * - ``stack_rule``
-     - ``resolve_stack_mask_flags``
-   * - ``combine``
-     - ``resolve_grid_mask_flags``
-   * - ``union``
-     - ``add_mask_flags``
-   * - ``rule_words``
-     - ``mask_flags_text``
-   * - ``to_json``
-     - ``to_json``
-   * - ``Rule``
-     - ``MaskFlags``
-   * - ``STACK_ATTR``
-     - ``STACK_ATTR``
-   * - ``FLAGGED_VARIABLES``
-     - ``FLAGGED_VARIABLES``
-   * - ``FLAG_SOURCES``
-     - ``FLAG_SOURCES``
+   * - Old name
+     - New name
+   * - ``oceanarray.pipeline.masking.resolve_mask_flags``
+     - ``oceanarray.mask_flags.resolve_mask_flags``
+   * - ``oceanarray.pipeline.masking.stack_rule``
+     - ``oceanarray.mask_flags.resolve_stack_mask_flags``
+   * - ``oceanarray.pipeline.masking.combine``
+     - ``oceanarray.mask_flags.resolve_grid_mask_flags``
+   * - ``oceanarray.pipeline.masking.union``
+     - ``oceanarray.mask_flags.add_mask_flags``
+   * - ``oceanarray.pipeline.masking.rule_words``
+     - ``oceanarray.mask_flags.mask_flags_text``
+   * - ``oceanarray.pipeline.masking.to_json``
+     - ``oceanarray.mask_flags.to_json``
+   * - ``oceanarray.pipeline.masking.Rule``
+     - ``oceanarray.mask_flags.MaskFlags``
+   * - ``oceanarray.pipeline.masking.STACK_ATTR``
+     - ``oceanarray.mask_flags.STACK_ATTR``
+   * - ``oceanarray.pipeline.masking.FLAGGED_VARIABLES``
+     - ``oceanarray.mask_flags.FLAGGED_VARIABLES``
+   * - ``oceanarray.pipeline.masking.FLAG_SOURCES``
+     - ``oceanarray.mask_flags.FLAG_SOURCES``
 
 Names moved without an old path
 -------------------------------
