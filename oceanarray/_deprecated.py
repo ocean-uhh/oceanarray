@@ -394,7 +394,8 @@ RENAMED: dict[str, str] = {
         "oceanarray.pipeline.calibration.dips.caldip_path"
     ),
     "oceanarray.plotters.timeseries.draw_grid_sigma": (
-        "oceanarray.plotters.timeseries.draw_grid_potential_density(ds, reference='sigma0')"
+        "oceanarray.plotters.timeseries.draw_grid_potential_density "
+        "(reference='sigma0' or 'sigma2'), one call per reference"
     ),
 }
 

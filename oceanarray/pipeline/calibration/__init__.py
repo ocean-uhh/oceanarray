@@ -80,6 +80,7 @@ __all__ = [
     "assign_dip_role",
     "canonical_serial",
     "caldip_ends",
+    "caldip_file",  # deprecated alias of caldip_path, via __getattr__; kept for `import *` until 0.8.0
     "caldip_path",
     "caldip_root",
     "cast_time",
