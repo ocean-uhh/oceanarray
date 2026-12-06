@@ -680,3 +680,33 @@ def test_depth_with_a_non_numeric_waterdepth_names_the_waterdepth(tmp_path):
     )
     (issue,) = _depth_issues(path)
     assert issue[0] == "WARNING" and "is not a number" in issue[1]
+
+
+def test_name_differing_from_the_file_name_warns_with_both(tmp_path):
+    """dune2 YAML copied as other.mooring.yaml: one WARNING naming the file and name:."""
+    path = tmp_path / "other.mooring.yaml"
+    path.write_text(_DUNE2_YAML.read_text())
+    hits = [i for i in mooring.check(path) if "other.mooring.yaml" in i.message]
+    assert [i.level for i in hits] == ["WARNING"]
+    assert "name: dune2_1_2026" in hits[0].message
+
+
+@pytest.mark.parametrize("value", ["deep", "0", "-745"])
+def test_waterdepth_not_a_positive_number_is_an_error(tmp_path, value):
+    """dune2 YAML with waterdepth: deep (or zero, or negative) fails validation."""
+    path = tmp_path / _DUNE2_YAML.name
+    path.write_text(
+        _DUNE2_YAML.read_text().replace("waterdepth: 745", f"waterdepth: {value}", 1)
+    )
+    errors = [i.message for i in mooring.check(path) if i.level == "ERROR"]
+    assert any(m.startswith("waterdepth:") for m in errors)
+
+
+def test_blank_waterdepth_is_not_an_error(tmp_path):
+    """A blank waterdepth (the init template, not filled in yet) gives no waterdepth ERROR."""
+    path = tmp_path / _DUNE2_YAML.name
+    path.write_text(
+        _DUNE2_YAML.read_text().replace("waterdepth: 745", "waterdepth:", 1)
+    )
+    errors = [i.message for i in mooring.check(path) if i.level == "ERROR"]
+    assert not any(m.startswith("waterdepth:") for m in errors)
