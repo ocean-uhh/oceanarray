@@ -13,7 +13,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Breaking changes
 
-What to do for each: *Upgrading from 0.6.1 to 0.7.0* (`migrating_0_7_0`).
+What to do for each: *Upgrading from 0.6.2 to 0.7.0* (`migrating_0_7_0`).
 
 - ADCP `seabed_qc`/`surface_qc`: 4 from the side-lobe zone on, else 1. Rerun stage 3 (#177).
 - The ADCP beam angle comes from the file or `beam_angle_deg:`, never a default (#178).

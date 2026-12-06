@@ -1,7 +1,7 @@
 .. _migrating-0-7-0:
 
 =============================
-Upgrading from 0.6.1 to 0.7.0
+Upgrading from 0.6.2 to 0.7.0
 =============================
 
 Removed in 0.7.0
