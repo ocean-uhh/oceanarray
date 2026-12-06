@@ -53,6 +53,7 @@ from ._read import (
     _read_sensor_record,
     _read_timing_info,
     _report_mask_flags,
+    load_mooring,
 )
 from ._stack import generate_stack_page
 from ._vendored.page_model import Panel, Profile, Section, resolve
@@ -687,7 +688,7 @@ class MooringReport:
         if given is not None:
             mooring_dict = dict(given)
         elif mooring_path.exists():
-            mooring_dict = _mooring.load(mooring_path)
+            mooring_dict = load_mooring(mooring_path)
         else:
             raise MooringError(
                 f"{mooring_name}: mooring YAML not found: {mooring_path}"

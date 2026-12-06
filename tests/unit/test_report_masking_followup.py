@@ -1,5 +1,7 @@
 """The instrument tables' pressure range follows the mooring's mask flags."""
 
+import contextlib
+import io
 import logging
 import shutil
 from pathlib import Path
@@ -68,3 +70,23 @@ def test_mooring_report_survives_malformed_stack_mask_flags(tmp_path, caplog):
         )
     assert ctx["instruments"]
     assert "'velocty' is not a variable" in caplog.text
+
+
+def test_generate_builds_the_pages_despite_a_bad_mask_flags(tmp_path, caplog):
+    """generate() loads the YAML unvalidated and still writes the mooring page, not a MooringError."""
+    proc = tmp_path / "dune2_1_2026"
+    shutil.copytree(DUNE2, proc)
+    mooring_path = proc / "dune2_1_2026.mooring.yaml"
+    cfg = yaml.safe_load(mooring_path.read_text())
+    cfg["stack"] = {**(cfg.get("stack") or {}), "mask_flags": {"velocty": [3]}}
+    mooring_path.write_text(yaml.safe_dump(cfg))
+
+    with (
+        contextlib.redirect_stdout(io.StringIO()),
+        caplog.at_level(logging.WARNING, logger="oceanarray"),
+    ):
+        page = MooringReport(proc_dir=str(tmp_path)).generate(
+            "dune2_1_2026", out_dir=str(tmp_path / "report")
+        )
+    assert Path(page).exists()
+    assert "shown unvalidated" in caplog.text
