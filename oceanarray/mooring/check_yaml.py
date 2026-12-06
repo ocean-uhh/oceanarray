@@ -75,7 +75,7 @@ def check(
     Among the rules (ERROR unless marked):
 
     - ``name`` must match the folder and the file name, case-sensitively (WARNING);
-    - ``waterdepth`` must be a positive number;
+    - a numeric ``waterdepth`` must be greater than 0 (a non-numeric or blank one is a WARNING);
     - ``instrument`` must not be a model alias such as ``sbe37``;
     - ``file_type`` must be recognised (WARNING otherwise) and is required with
       ``filename``;

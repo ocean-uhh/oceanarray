@@ -93,7 +93,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Fixed
 
-- `check`: WARNING when `name:` is not the file name; ERROR for a non-positive `waterdepth` (#NNN).
+- `check`: WARNING when `name:` is not the file name; ERROR for a `waterdepth` of 0 or less (#NNN).
 - `write(chunks=)` raises `ValueError` for a key that is not a dimension of the dataset (#NNN).
 - The stack lists a one-sample instrument in `instruments_slower_than_step` (#NNN).
 - Concat keeps an attribute that is NaN in each deployment once (#NNN).
