@@ -83,6 +83,29 @@ STACK_VARS = [
     "apparent_oxygen_utilization",
 ]
 
+#: Nearest height above bottom (m) of a pressure reference for ``tilt_from_pressure``:
+#: instruments closer together (a microcat strapped to an Aquadopp frame) are skipped.
+MIN_TILT_HAB_SEPARATION_M = 10.0
+
+#: An ADCP bin flagged at least this (suspect) by ``seabed_qc`` at every step is below
+#: the seabed for the whole record, and is not stacked.
+BELOW_SEABED_FLAG = 3
+
+#: Level coordinates: never written as scalar metadata of the same name.
+_LEVEL_COORDINATE_NAMES = frozenset(
+    {"serial", "hab", "instrument_type", "instrument", "time"}
+)
+
+#: Per-variable attributes that are one instrument's, not every level's: the stack
+#: names each level's record in ``sensor(N_LEVELS)`` instead.
+_INSTRUMENT_VAR_ATTRS = (
+    "sensor",
+    "processing_level",
+    "pressure_source",
+    "pressure_source_serials",
+    "pressure_source_flags",
+)
+
 
 #: The originator's flags, translated to our table at stage 3, carried for each
 #: variable an originator file can hold (``<var>_qc_originator_mapped``).
@@ -264,7 +287,7 @@ _SIGMA_ENTRY = {0: "potential_density"} | {
 }
 
 
-def stack(  # noqa: C901
+def stack(
     datasets: dict[str, xr.Dataset],
     mooring_dict: dict | None = None,
     *,
@@ -321,15 +344,63 @@ def stack(  # noqa: C901
     mooring_dict = _deprecated.resolve_keyword(
         "oceanarray.stack(mooring=)", mooring_dict, mooring, required="mooring_dict"
     )
-    from oceanarray.pipeline._run import resolve_dt_seconds
-
     mooring_name = mooring_dict["name"]
     omitted = list(omitted or [])
     try:
-        rule = resolve_stack_mask_flags(mooring_dict, mask_flags)
+        mask_rule = resolve_stack_mask_flags(mooring_dict, mask_flags)
     except ValueError as exc:
         raise MooringError(f"{mooring_name}: {exc}") from exc
+    deployment_time, recovery_time, dt_seconds, common_time = _resolve_time_axis(
+        mooring_dict, dt_seconds
+    )
 
+    levels, excluded = _select_levels(mooring_dict, datasets, omitted)
+    levels, adcp_parents = _expand_adcp_levels(levels, mooring_dict, omitted)
+    log.info(
+        f"Merging {len(levels)} instruments onto {len(common_time)}-point "
+        f"{dt_seconds}s time grid ({mooring_name})"
+    )
+    sampled = _sample_levels(levels, adcp_parents, common_time, dt_seconds, omitted)
+    kept = _drop_omitted_levels(sampled, mooring_name, omitted)
+
+    data_vars = _build_data_vars(sampled, mooring_name)
+    _add_flag_translations(data_vars, sampled)
+    _add_potential_density(data_vars, sampled["stacked"], mask_rule, mooring_dict)
+    _add_velocity_flag(data_vars, sampled["stacked"])
+    _add_tilt_from_pressure(data_vars, sampled, mask_rule)
+    _add_sensor_records(data_vars, sampled)
+    _add_scalar_metadata(data_vars, sampled)
+    _add_derived_comments(data_vars, levels, sampled["speed_derived"])
+
+    ds_out = _build_stack_dataset(
+        data_vars,
+        common_time,
+        sampled,
+        mooring_dict,
+        (deployment_time, recovery_time, dt_seconds),
+        mask_rule,
+    )
+    # A level made from a dataset, kept in the stack (ADCP bins carry their parent's).
+    kept_levels = [
+        level
+        for ii, level in enumerate(levels)
+        if ii in kept and level.get("ds") is not None
+    ]
+    _add_attribution(ds_out, kept_levels, mooring_name)
+    ds_out = _apply_stack_layout(ds_out)
+    _add_stage2_notes(ds_out, sampled, stage2_reason)
+    _add_tilt_limits(ds_out, kept_levels, mooring_name)
+    _add_omission_notes(ds_out, excluded, sampled["slow"], omitted)
+    return as_stored(ds_out)
+
+
+def _resolve_time_axis(
+    mooring_dict: Mapping, dt_seconds: int | None
+) -> tuple[np.datetime64, np.datetime64, int, np.ndarray]:
+    """Return the deployment and recovery times, the time step and the stack's time axis."""
+    from oceanarray.pipeline._run import resolve_dt_seconds
+
+    mooring_name = mooring_dict["name"]
     # The common time axis IS the deployment window, so stacking needs it.
     # Stage 2 writing a window detected from the records (when the YAML omits
     # it) is later work; until then a window-less config fails loud here
@@ -341,667 +412,808 @@ def stack(  # noqa: C901
             f"deployment window). A window detected from the records is not yet "
             f"implemented — add both to the YAML."
         )
-    deploy_time = np.datetime64(mooring_dict["deployment_time"], "ns")
-    recover_time = np.datetime64(mooring_dict["recovery_time"], "ns")
+    deployment_time = np.datetime64(mooring_dict["deployment_time"], "ns")
+    recovery_time = np.datetime64(mooring_dict["recovery_time"], "ns")
 
     dt_seconds = resolve_dt_seconds(mooring_dict, dt_seconds)
-    common_time = time_axis(deploy_time, recover_time, dt_seconds)
-    n_time = len(common_time)
-    if n_time == 0:
+    common_time = time_axis(deployment_time, recovery_time, dt_seconds)
+    if len(common_time) == 0:
         raise MooringError(
             f"Cannot stack {mooring_name}: no whole multiple of the {dt_seconds} s "
             f"step falls between the deployment and recovery times."
         )
+    return deployment_time, recovery_time, dt_seconds, common_time
 
-    instrument_list = instrument_entries(mooring_dict)
 
-    # Collect instruments with known hab and an available stage2/stage3 file.
-    # An instrument marked ``stack: false`` in the mooring YAML is processed
-    # through stages 1-3 (reference data) but kept out of the stack, and named
-    # in ``instruments_excluded`` — distinct from an error omission.
-    instruments = []
+def _select_levels(
+    mooring_dict: Mapping, datasets: Mapping[str, xr.Dataset], omitted: list[str]
+) -> tuple[list[dict], list[str]]:
+    """Return the levels to stack, deepest first, and the ``stack: false`` ones; appends to *omitted*."""
+    levels: list[dict] = []
     excluded: list[str] = []
-    for entry in instrument_list:
+    for entry in instrument_entries(mooring_dict):
         if not isinstance(entry, dict):
             continue
-        serial = safe_serial(entry.get("serial", ""))
-        instr_type = entry.get("instrument", "unknown")
-        if not params.is_known_instrument_type(instr_type):
-            log.warning(
-                f"  instrument '{instr_type}' (s/n {serial}) is not in "
-                f"KNOWN_INSTRUMENT_TYPES {sorted(KNOWN_INSTRUMENT_TYPES)}; "
-                "it will be stacked as a generic instrument (Aquadopp/ADCP-specific "
-                "handling skipped)."
-            )
-        if entry.get("stack", True) is False:
-            excluded.append(f"{instr_type} s/n {serial}")
-            log.debug(f"  EXCLUDE {instr_type} s/n {serial}: stack: false in the YAML")
-            continue
-        hab = entry.get("hab")
-        if hab is None:
-            # No height above bottom: the level cannot be placed. Named, not silent
-            # (a skipped entry is not processed, so it is not reported).
-            if not entry.get("skip"):
-                reason = "no hab in the mooring YAML; set hab, or stack: false"
-                omitted.append(f"{instr_type} s/n {serial} ({reason})")
-                log.warning(f"  omitting {instr_type} s/n {serial} — {reason}")
-            continue
-        if serial not in datasets:
-            why = next(
-                (o for o in omitted or () if f"s/n {serial} " in f"{o} "),
-                None,
-            )
-            log.debug(
-                f"  SKIP {instr_type} s/n {serial}: "
-                + ("left out, see below" if why else "no stage2/stage3 file")
-            )
-            continue
-        ds_in = datasets[serial]
-        instruments.append(
-            {
-                "serial": serial,
-                "instrument": instr_type,
-                "hab": float(hab),
-                "ds": ds_in,
-                "stage_label": f"stage{ds_in.attrs.get('processing_stage', '')}",
-            }
-        )
-
-    if not instruments:
+        level = _level_from_entry(entry, datasets, omitted, excluded)
+        if level is not None:
+            levels.append(level)
+    if not levels:
         raise MooringError(
-            f"{mooring_name}: no instruments with a stage-2/stage-3 dataset and a hab value"
+            f"{mooring_dict['name']}: no instruments with a stage-2/stage-3 dataset "
+            "and a hab value"
         )
+    # Deep-first: ascending hab, smallest hab = nearest bottom = deepest.
+    levels.sort(key=lambda level: level["hab"])
+    return levels, excluded
 
-    # Sort deep-first (ascending hab: smallest hab = nearest bottom = deepest)
-    instruments.sort(key=lambda x: x["hab"])
 
-    # ── Expand ADCP instruments into per-bin pseudo-instruments ───────
-    # Each ADCP bin becomes a separate row in the stack, with its own
-    # bin_pressure, velocity, and QC time series sliced from the 2-D
-    # (time, N_BINS) arrays in the parent stage3 file.
-    # The parent file is loaded once and cached; _build_adcp_bin_ds slices it.
-    _adcp_parent_datasets: dict[str, xr.Dataset] = {}
-    expanded: list[dict] = []
-    for info in instruments:
-        if info["instrument"].lower() != "adcp":
-            expanded.append(info)
-            continue
-        nc_key = info["serial"]
-        _adcp_parent_datasets[nc_key] = info["ds"]
-        ds_adcp = info["ds"]
-        bin_dim = params.ADCP_BIN_DIM
-        if bin_dim not in ds_adcp.dims:
-            log.warning(
-                f"  ADCP s/n {info['serial']} has no {bin_dim} dim "
-                "— treating as point instrument"
-            )
-            expanded.append(info)
-            continue
-        n_bins = ds_adcp.sizes[bin_dim]
-        range_vals = (
-            ds_adcp["range"].values
-            if "range" in ds_adcp.coords
-            else np.arange(n_bins, dtype=float)
+def _level_from_entry(
+    entry: Mapping,
+    datasets: Mapping[str, xr.Dataset],
+    omitted: list[str],
+    excluded: list[str],
+) -> dict | None:
+    """Return the level of one YAML instrument entry, or None when it is not stacked."""
+    serial = safe_serial(entry.get("serial", ""))
+    instrument_type = entry.get("instrument", "unknown")
+    if not params.is_known_instrument_type(instrument_type):
+        log.warning(
+            f"  instrument '{instrument_type}' (s/n {serial}) is not in "
+            f"KNOWN_INSTRUMENT_TYPES {sorted(KNOWN_INSTRUMENT_TYPES)}; "
+            "it will be stacked as a generic instrument (Aquadopp/ADCP-specific "
+            "handling skipped)."
         )
-        orientation = ds_adcp.attrs.get("orientation_yaml") or ds_adcp.attrs.get(
-            "orientation_instrument"
+    # Processed through stages 1-3 (reference data) but kept out of the stack, and
+    # named in instruments_excluded: distinct from an error omission.
+    if entry.get("stack", True) is False:
+        excluded.append(f"{instrument_type} s/n {serial}")
+        log.debug(f"  EXCLUDE {instrument_type} s/n {serial}: stack: false in the YAML")
+        return None
+    hab = entry.get("hab")
+    if hab is None:
+        # No height above bottom: the level cannot be placed. Named, not silent
+        # (a skipped entry is not processed, so it is not reported).
+        if not entry.get("skip"):
+            reason = "no hab in the mooring YAML; set hab, or stack: false"
+            omitted.append(f"{instrument_type} s/n {serial} ({reason})")
+            log.warning(f"  omitting {instrument_type} s/n {serial} — {reason}")
+        return None
+    if serial not in datasets:
+        why = next(
+            (line for line in omitted or () if f"s/n {serial} " in f"{line} "),
+            None,
         )
-        if str(orientation).lower() not in ("up", "down"):
-            reason = f"ADCP orientation {orientation!r} is not 'up' or 'down'"
-            omitted.append(f"{info['instrument']} s/n {info['serial']} ({reason})")
-            log.warning(f"  omitting ADCP s/n {info['serial']} — {reason}")
-            continue
-        looking_down = str(orientation).lower() == "down"
-        # A bin's depth is its own (water depth less its hab), not the head's.
-        if "instrument_depth" in ds_adcp.variables:
-            head_depth = float(ds_adcp["instrument_depth"].values)
-            head_source = ds_adcp["instrument_depth"].attrs.get(
-                "depth_source", "unknown"
-            )
-        else:
-            head_depth, head_source = resolve_nominal_depth(
-                {"hab": info["hab"]}, mooring_dict.get("waterdepth")
-            )
-        # Rows keep the originator's bin numbers when bins are missing (RODB sets).
-        bin_numbers = (
-            ds_adcp["bin_number"].values
-            if "bin_number" in ds_adcp.coords
-            else np.arange(n_bins)
-        )
-        # Pre-compute seabed mask so always-submerged bins can be skipped.
-        # seabed_qc has dims (time, N_BINS); a bin is permanently below the
-        # seabed when every time step is flagged suspect or worse (>= 3).
-        _seabed_qc_vals = (
-            ds_adcp["seabed_qc"].values if "seabed_qc" in ds_adcp.data_vars else None
-        )
-
-        n_skipped = 0
-        valid_bins = []
-        for i in range(n_bins):
-            if _seabed_qc_vals is not None and np.all(_seabed_qc_vals[:, i] >= 3):
-                n_skipped += 1
-            else:
-                valid_bins.append(i)
-
-        # Head entry — transducer location carries temperature and orientation.
-        # Uses the instrument HAB directly (range = 0 from the transducer).
-        expanded.append(
-            {
-                **info,
-                "serial": f"{info['serial']}_hd",
-                "hab": float(info["hab"]),
-                "depth": head_depth,
-                "depth_source": head_source,
-                "_adcp_head": True,
-                "_adcp_nc_key": nc_key,
-            }
-        )
-        n_above = 0
-        for i in valid_bins:
-            r = float(range_vals[i])
-            bin_hab = float(info["hab"]) - r if looking_down else float(info["hab"]) + r
-            if head_depth is not None and np.isfinite(head_depth):
-                bin_depth = head_depth - (bin_hab - float(info["hab"]))
-                bin_source = f"{head_source}, less the bin's range from the head"
-            else:
-                bin_depth, bin_source = resolve_nominal_depth(
-                    {"hab": bin_hab}, mooring_dict.get("waterdepth")
-                )
-            if bin_depth is None and head_depth is not None:
-                bin_depth = head_depth - (bin_hab - float(info["hab"]))
-            if bin_depth is not None and bin_depth <= 0:
-                n_above += 1  # at or above the surface: not a level
-                continue
-            expanded.append(
-                {
-                    **info,
-                    "serial": f"{info['serial']}_b{int(bin_numbers[i]):02d}",
-                    "hab": bin_hab,
-                    "depth": bin_depth,
-                    "depth_source": bin_source,
-                    "_adcp_bin_idx": i,
-                    "_adcp_nc_key": nc_key,
-                }
-            )
         log.debug(
-            f"  ADCP s/n {info['serial']}: expanding "
-            f"{len(valid_bins) - n_above} of {n_bins} bins "
-            f"({orientation}-looking) into stack + head entry"
-            + (f" [{n_skipped} bins always below seabed, skipped]" if n_skipped else "")
-            + (f" [{n_above} bins at or above the surface, skipped]" if n_above else "")
+            f"  SKIP {instrument_type} s/n {serial}: "
+            + ("left out, see below" if why else "no stage2/stage3 file")
         )
-    instruments = expanded
-    # Re-sort after expansion so ADCP bins interleave with other instruments by depth
-    instruments.sort(key=lambda x: x["hab"])
-
-    n_instr = len(instruments)
-
-    log.info(
-        f"Merging {n_instr} instruments onto {n_time}-point {dt_seconds}s time grid "
-        f"({mooring_name})"
-    )
-
-    stacked: dict[str, np.ndarray] = {
-        v: np.full((n_instr, n_time), np.nan) for v in STACK_VARS
+        return None
+    ds_in = datasets[serial]
+    return {
+        "serial": serial,
+        "instrument_type": instrument_type,
+        "hab": float(hab),
+        "ds": ds_in,
+        "stage_label": f"stage{ds_in.attrs.get('processing_stage', '')}",
     }
-    var_attrs: dict[str, dict] = {v: {} for v in STACK_VARS}
-    serials: list[str] = []
-    habs: list[float] = []
-    instr_types: list[str] = []
-    stage_labels: list[str] = []
-    # Per-instrument scalar metadata: {varname: [value_for_instr0, value_for_instr1, ...]}
-    scalar_meta: dict[str, list] = {}  # populated during loop
-    scalar_attrs: dict[str, dict] = {}
-    # Each instrument's sensor record (dimensionless, kept as is) and, per level,
-    # the record it came from (ADCP bins share their instrument's).
-    sensor_records: dict[str, dict] = {}
-    level_sensor: list[str] = []
-    # Per level: the originator's flag dictionary and its counts, for each variable.
-    mapped_vars = [v for v in STACK_VARS if v.endswith(MAPPED_SUFFIX)]
-    level_translation: dict[str, list[tuple[str, str]]] = {v: [] for v in mapped_vars}
-    # Stage-3 time-series variables not in STACK_VARS are dropped here; collect
-    # them so the operator is told rather than losing data silently (D2).
-    dropped_ts_vars: set = set()
-    # Instruments dropped from the stack (bad units or unreadable file).  The
-    # stack still builds (partial stacks are useful operationally), but each
-    # omission is recorded loudly: in the summary, in an `instruments_omitted`
-    # global attribute the grid inherits, and in the exit code.
-    omitted_idx: list[int] = []  # enumerate positions of omitted instruments
-    decl_unknown: list[str] = []  # levels whose stage-3 declination is "UNK"
-    slow_warned: set[str] = set()  # instruments already warned as slower than dt
-    slow: list[str] = []  # recorded in instruments_slower_than_step
-    speed_derived: list[str] = []  # non-bin levels given speed from their velocity
 
-    for i, info in enumerate(instruments):
-        serials.append(info["serial"])
-        habs.append(info["hab"])
-        instr_types.append(info["instrument"])
-        stage_labels.append(info["stage_label"])
 
-        try:
-            if "_adcp_bin_idx" in info:
-                ds_parent = _adcp_parent_datasets[info["_adcp_nc_key"]]
-                ds = _build_adcp_bin_ds(ds_parent, info["_adcp_bin_idx"])
-            elif "_adcp_head" in info:
-                ds_parent = _adcp_parent_datasets[info["_adcp_nc_key"]]
-                ds = _build_adcp_head_ds(ds_parent)
-            else:
-                ds = info["ds"]
-            # Canonicalise each instrument's units before stacking, so an older
-            # input (degC, S/m, …) joins canonical.
-            ds = to_canonical_units(ds, stage="stack")
-            if info.get("depth") is not None:
-                ds = ds.assign(
-                    instrument_depth=xr.Variable(
-                        (),
-                        info["depth"],
-                        {
-                            **_stage.IDENTITY_ATTRS["instrument_depth"],
-                            "depth_source": info["depth_source"],
-                        },
-                    )
-                )
-            # A low-passed file (e.g. RODB .lowedt) would be sampled onto the
-            # stack's steps as if it were full-rate data.
-            if "originator_low_passed" in ds.attrs:
-                raise _LowPassedError(
-                    f"low-passed reference data "
-                    f"({ds.attrs['originator_low_passed']}); set stack: false "
-                    f"on this instrument in the mooring YAML"
-                )
-            # A current meter imported with velocity only (no speed or direction).
-            missing = [
-                v
-                for v in ("current_speed", "current_direction")
-                if v not in ds or not np.isfinite(ds[v].values).any()
-            ]
-            if (
-                missing
-                and "_adcp_bin_idx" not in info
-                and {"east_velocity", "north_velocity"} <= set(ds.data_vars)
-                and np.isfinite(ds["east_velocity"].values).any()
-            ):
-                ds = _with_speed_direction(ds, missing)
-                speed_derived.append(info["serial"])
-        except Exception as e:  # noqa: BLE001  — one bad instrument must not abort the stack
-            if isinstance(e, UnitsError):
-                reason = f"units error: {e}"
-            elif isinstance(e, _LowPassedError):
-                reason = str(e)
-            else:
-                reason = f"could not stack it: {e}"
-            log.warning(
-                f"  omitting {info['instrument']} s/n {info['serial']} — {reason}"
-            )
-            omitted.append(f"{info['instrument']} s/n {info['serial']} ({reason})")
-            omitted_idx.append(i)
-            # Ensure scalar_meta lists stay length-consistent
-            for lst in scalar_meta.values():
-                lst.append(None)
-            level_sensor.append("")
-            for mv in mapped_vars:
-                level_translation[mv].append(("none", "{}"))
+def _expand_adcp_levels(
+    levels: list[dict], mooring_dict: Mapping, omitted: list[str]
+) -> tuple[list[dict], dict[str, xr.Dataset]]:
+    """Return the levels with each ADCP as its head and one level per bin, and the ADCP datasets."""
+    # Each bin becomes its own row, its bin_pressure, velocity and QC sliced from the
+    # (time, N_BINS) arrays of the ADCP's file, kept once by serial for _build_adcp_bin_ds.
+    adcp_parents: dict[str, xr.Dataset] = {}
+    expanded: list[dict] = []
+    for level in levels:
+        if level["instrument_type"].lower() != "adcp":
+            expanded.append(level)
             continue
+        adcp_parents[level["serial"]] = level["ds"]
+        expanded.extend(_adcp_levels(level, mooring_dict, omitted))
+    # Re-sorted so ADCP bins interleave with the other instruments by depth.
+    expanded.sort(key=lambda level: level["hab"])
+    return expanded, adcp_parents
 
-        interval_s = _sample_interval_s(ds["time"].values)
-        interval_txt = f"{interval_s:.0f}s" if np.isfinite(interval_s) else "?"
-        log.debug(
-            f"  [{i:2d}] {info['instrument']:10s} s/n {info['serial']:<8}  "
-            f"hab={info['hab']:6.1f} m  dt={interval_txt}  "
-            f"({stage_labels[-1]})"
+
+def _adcp_levels(level: dict, mooring_dict: Mapping, omitted: list[str]) -> list[dict]:
+    """Return one ADCP's head level and its bin levels (itself without bins; none if omitted)."""
+    ds_adcp = level["ds"]
+    serial = level["serial"]
+    bin_dim = params.ADCP_BIN_DIM
+    if bin_dim not in ds_adcp.dims:
+        log.warning(
+            f"  ADCP s/n {serial} has no {bin_dim} dim — treating as point instrument"
         )
-        base = paths.adcp_parent_serial(info["serial"])
-        one_sample = ds.sizes.get("time", 0) == 1
-        if (one_sample or interval_s > dt_seconds) and base not in slow_warned:
-            # An ADCP warns once, not once per bin.
-            slow_warned.add(base)
-            pace = "1 sample" if one_sample else f"{interval_s:.0f} s"
-            slow.append(f"{info['instrument']} s/n {base} ({pace})")
-            log.warning(
-                f"  {info['instrument']} s/n {base} has one sample: it fills one step."
-                if one_sample
-                else f"  {info['instrument']} s/n {base} samples every "
-                f"{interval_s:.0f} s, slower than the {dt_seconds} s step: the steps "
-                f"between its samples are empty in the stack and the grid (set "
-                f"stack: dt_seconds to at least {interval_s:.0f} to avoid them)."
-            )
+        return [level]
+    n_bins = ds_adcp.sizes[bin_dim]
+    bin_ranges = (
+        ds_adcp["range"].values
+        if "range" in ds_adcp.coords
+        else np.arange(n_bins, dtype=float)
+    )
+    orientation = ds_adcp.attrs.get("orientation_yaml") or ds_adcp.attrs.get(
+        "orientation_instrument"
+    )
+    if str(orientation).lower() not in ("up", "down"):
+        reason = f"ADCP orientation {orientation!r} is not 'up' or 'down'"
+        omitted.append(f"{level['instrument_type']} s/n {serial} ({reason})")
+        log.warning(f"  omitting ADCP s/n {serial} — {reason}")
+        return []
+    is_looking_down = str(orientation).lower() == "down"
+    head_depth, head_source = _adcp_head_depth(ds_adcp, level, mooring_dict)
+    # Rows keep the originator's bin numbers when bins are missing (RODB sets).
+    bin_numbers = (
+        ds_adcp["bin_number"].values
+        if "bin_number" in ds_adcp.coords
+        else np.arange(n_bins)
+    )
+    valid_bins = _adcp_bins_above_seabed(ds_adcp, n_bins)
+    n_bins_skipped = n_bins - len(valid_bins)
 
+    # Head entry: the transducer carries temperature and orientation, at the
+    # instrument's own hab (range 0 from the transducer).
+    out = [
+        {
+            **level,
+            "serial": f"{serial}_hd",
+            "hab": float(level["hab"]),
+            "depth": head_depth,
+            "depth_source": head_source,
+            "is_adcp_head": True,
+            "adcp_parent_key": serial,
+        }
+    ]
+    n_bins_above_surface = 0
+    for bin_index in valid_bins:
+        bin_level = _adcp_bin_level(
+            level,
+            bin_index,
+            float(bin_ranges[bin_index]),
+            bin_numbers[bin_index],
+            is_looking_down,
+            (head_depth, head_source),
+            mooring_dict,
+        )
+        if bin_level is None:
+            n_bins_above_surface += 1  # at or above the surface: not a level
+            continue
+        out.append(bin_level)
+    log.debug(
+        f"  ADCP s/n {serial}: expanding "
+        f"{len(valid_bins) - n_bins_above_surface} of {n_bins} bins "
+        f"({orientation}-looking) into stack + head entry"
+        + (
+            f" [{n_bins_skipped} bins always below seabed, skipped]"
+            if n_bins_skipped
+            else ""
+        )
+        + (
+            f" [{n_bins_above_surface} bins at or above the surface, skipped]"
+            if n_bins_above_surface
+            else ""
+        )
+    )
+    return out
+
+
+def _adcp_head_depth(
+    ds_adcp: xr.Dataset, level: Mapping, mooring_dict: Mapping
+) -> tuple[float | None, str]:
+    """Return the ADCP head's depth and where it came from."""
+    if "instrument_depth" in ds_adcp.variables:
+        return (
+            float(ds_adcp["instrument_depth"].values),
+            ds_adcp["instrument_depth"].attrs.get("depth_source", "unknown"),
+        )
+    return resolve_nominal_depth({"hab": level["hab"]}, mooring_dict.get("waterdepth"))
+
+
+def _adcp_bins_above_seabed(ds_adcp: xr.Dataset, n_bins: int) -> list[int]:
+    """Return the bins not below the seabed for the whole record (``seabed_qc`` ≥ 3 at every step)."""
+    if "seabed_qc" not in ds_adcp.data_vars:
+        return list(range(n_bins))
+    seabed_qc = ds_adcp["seabed_qc"].values  # (time, N_BINS)
+    return [
+        ii for ii in range(n_bins) if not np.all(seabed_qc[:, ii] >= BELOW_SEABED_FLAG)
+    ]
+
+
+def _adcp_bin_level(
+    level: dict,
+    bin_index: int,
+    bin_range: float,
+    bin_number: Any,
+    is_looking_down: bool,
+    head: tuple[float | None, str],
+    mooring_dict: Mapping,
+) -> dict | None:
+    """Return one ADCP bin's level, or None when the bin is at or above the surface."""
+    head_depth, head_source = head
+    head_hab = float(level["hab"])
+    bin_hab = head_hab - bin_range if is_looking_down else head_hab + bin_range
+    # A bin's depth is its own (water depth less its hab), not the head's.
+    if head_depth is not None and np.isfinite(head_depth):
+        bin_depth = head_depth - (bin_hab - head_hab)
+        bin_source = f"{head_source}, less the bin's range from the head"
+    else:
+        bin_depth, bin_source = resolve_nominal_depth(
+            {"hab": bin_hab}, mooring_dict.get("waterdepth")
+        )
+    if bin_depth is None and head_depth is not None:
+        bin_depth = head_depth - (bin_hab - head_hab)
+    if bin_depth is not None and bin_depth <= 0:
+        return None
+    return {
+        **level,
+        "serial": f"{level['serial']}_b{int(bin_number):02d}",
+        "hab": bin_hab,
+        "depth": bin_depth,
+        "depth_source": bin_source,
+        "adcp_bin_index": bin_index,
+        "adcp_parent_key": level["serial"],
+    }
+
+
+def _sample_levels(
+    levels: list[dict],
+    adcp_parents: Mapping[str, xr.Dataset],
+    common_time: np.ndarray,
+    dt_seconds: int,
+    omitted: list[str],
+) -> dict[str, Any]:
+    """Return every level's values on the time axis and its metadata, by name; appends to *omitted*."""
+    # A level that cannot be stacked keeps its position, listed in omitted_indices,
+    # until _drop_omitted_levels removes it from every per-level list.
+    n_levels, n_times = len(levels), len(common_time)
+    mapped_vars = [var for var in STACK_VARS if var.endswith(MAPPED_SUFFIX)]
+    sampled: dict[str, Any] = {
+        "stacked": {var: np.full((n_levels, n_times), np.nan) for var in STACK_VARS},
+        "var_attrs": {var: {} for var in STACK_VARS},
+        "serials": [],
+        "habs": [],
+        "instrument_types": [],
+        "stage_labels": [],
+        # Per-level scalar metadata: {var_name: [value of level 0, level 1, ...]}.
+        "scalar_meta": {},
+        "scalar_attrs": {},
+        # Each instrument's sensor record (dimensionless, kept as is) and, per level,
+        # the record it came from (ADCP bins share their instrument's).
+        "sensor_records": {},
+        "level_sensor": [],
+        # Per level: the originator's flag dictionary and its counts, per variable.
+        "mapped_vars": mapped_vars,
+        "level_translation": {var: [] for var in mapped_vars},
+        # Levels dropped from the stack (bad units or unreadable file). The stack
+        # still builds (partial stacks are useful operationally), but each omission
+        # is recorded loudly: in the summary, in an `instruments_omitted` global
+        # attribute the grid inherits, and in the exit code.
+        "omitted_indices": [],
+        "declination_unknown": [],  # levels whose stage-3 declination is "UNK"
+        "slow_warned": set(),  # instruments already warned as slower than dt
+        "slow": [],  # recorded in instruments_slower_than_step
+        "speed_derived": [],  # non-bin levels given speed from their velocity
+    }
+    # Stage-3 time-series variables not in STACK_VARS are dropped here; collect
+    # them so the operator is told rather than losing data silently.
+    dropped_vars: set = set()
+    for ii, level in enumerate(levels):
+        sampled["serials"].append(level["serial"])
+        sampled["habs"].append(level["hab"])
+        sampled["instrument_types"].append(level["instrument_type"])
+        sampled["stage_labels"].append(level["stage_label"])
+        try:
+            ds, has_derived_speed = _level_dataset(level, adcp_parents)
+        except Exception as exc:  # noqa: BLE001  — one bad instrument must not abort the stack
+            _add_omitted_level(sampled, level, ii, exc, omitted)
+            continue
+        if has_derived_speed:
+            sampled["speed_derived"].append(level["serial"])
+        _check_sample_interval(sampled, level, ii, ds, dt_seconds)
         values = _nearest_subsample(ds, common_time, dt_seconds / 2.0)
-
-        for vname in STACK_VARS:
-            arr = values[vname]
-            n = min(len(arr), n_time)
-            stacked[vname][i, :n] = arr[:n]
-            if not var_attrs[vname] and vname in ds.data_vars:
-                # One instrument's record name is not every level's: the stack
-                # names each level's record in sensor(N_LEVELS) instead.
-                # (processing_level and the pressure sources are per instrument too)
-                var_attrs[vname] = {
-                    k: v
-                    for k, v in ds[vname].attrs.items()
-                    if k
-                    not in (
-                        "sensor",
-                        "processing_level",
-                        "pressure_source",
-                        "pressure_source_serials",
-                        "pressure_source_flags",
-                    )
-                }
-
-        # Track any time-series stage-3 variables that STACK_VARS omits.
-        dropped_ts_vars.update(
-            v
-            for v, da in ds.data_vars.items()
-            if "time" in da.dims and v not in STACK_VARS
+        _add_level_values(sampled, ii, ds, values, n_times)
+        dropped_vars.update(
+            var_name
+            for var_name, da in ds.data_vars.items()
+            if "time" in da.dims and var_name not in STACK_VARS
         )
-
-        # From the instrument's own file (an ADCP's bins and head share its record).
-        rec_name, rec_attrs = sensors._sensor_record(
-            _adcp_parent_datasets[info["_adcp_nc_key"]]
-            if "_adcp_nc_key" in info
-            else info["ds"],
-            info["instrument"],
-            paths.adcp_parent_serial(info["serial"])
-            if "_adcp_nc_key" in info
-            else info["serial"],
-        )
-        sensor_records[rec_name] = rec_attrs
-        level_sensor.append(rec_name)
-        for mv in mapped_vars:
-            attrs = ds[mv].attrs if mv in ds.data_vars else {}
-            level_translation[mv].append(
-                (
-                    str(attrs.get("flag_translation", "none")),
-                    str(attrs.get("flag_translation_counts", "{}")),
-                )
-            )
-
-        # Collect scalar (0-D) metadata variables — keep all instruments consistent
-        for vname, da in ds.data_vars.items():
-            if da.dims or sensors._is_record(vname):  # time series; sensor records
-                continue
-            if vname not in scalar_meta:
-                # Back-fill with None for instruments processed before this variable appeared
-                scalar_meta[vname] = [None] * i
-                scalar_attrs[vname] = dict(da.attrs)
-            scalar_meta[vname].append(da.values.item())
-
-        # Collect magnetic_declination from global attrs (set by stage3 BEAM→ENU).
-        # Must come BEFORE the fill-None loop so the length is already i+1 when
-        # the loop checks.
-        if "magnetic_declination" not in scalar_meta:
-            scalar_meta["magnetic_declination"] = [np.nan] * i
-            scalar_attrs["magnetic_declination"] = {
-                "units": "degrees_east",
-                "long_name": "Magnetic declination (IGRF)",
-            }
-        decl_val = ds.attrs.get("magnetic_declination")
-        if decl_val == "UNK":
-            # Stage 3 had no position, so no declination was applied. Name each
-            # physical instrument once (an ADCP expands into _hd/_b## levels that
-            # all share the one declination).
-            label = (
-                f"{info['instrument']} s/n {paths.adcp_parent_serial(info['serial'])}"
-            )
-            if label not in decl_unknown:
-                decl_unknown.append(label)
-            decl_val = None
-        scalar_meta["magnetic_declination"].append(
-            float(decl_val) if decl_val is not None else np.nan
-        )
-
-        # Fill None for variables not present in this instrument
-        for vname in scalar_meta:
-            if len(scalar_meta[vname]) < i + 1:
-                scalar_meta[vname].append(None)
-
-    if dropped_ts_vars:
+        _add_level_records(sampled, level, ds, adcp_parents)
+        _add_level_scalars(sampled, ii, ds, level)
+    if dropped_vars:
         log.info(
-            f"  NOTE: {len(dropped_ts_vars)} stage-3 time-series variable(s) not in "
+            f"  NOTE: {len(dropped_vars)} stage-3 time-series variable(s) not in "
             f"STACK_VARS were dropped from the stack: "
-            f"{', '.join(sorted(dropped_ts_vars))}. "
+            f"{', '.join(sorted(dropped_vars))}. "
             f"Add them to oceanarray.pipeline.stack.STACK_VARS to retain them."
         )
+    return sampled
 
-    # Drop omitted instruments from every per-level array/list so the written
-    # stack has no phantom all-NaN level — N_LEVELS and `instruments_omitted`
-    # must agree.  The loop indexes `stacked`/`scalar_meta` by enumerate position,
-    # so slice all of them to the kept positions here rather than restructuring it.
-    _omitted_set = set(omitted_idx)
-    kept = [i for i in range(n_instr) if i not in _omitted_set]
+
+def _level_dataset(
+    level: Mapping, adcp_parents: Mapping[str, xr.Dataset]
+) -> tuple[xr.Dataset, bool]:
+    """Return a level's dataset ready to sample, and whether speed was derived from its velocity."""
+    if "adcp_bin_index" in level:
+        ds_parent = adcp_parents[level["adcp_parent_key"]]
+        ds = _build_adcp_bin_ds(ds_parent, level["adcp_bin_index"])
+    elif "is_adcp_head" in level:
+        ds_parent = adcp_parents[level["adcp_parent_key"]]
+        ds = _build_adcp_head_ds(ds_parent)
+    else:
+        ds = level["ds"]
+    # Canonicalise each instrument's units before stacking, so an older
+    # input (degC, S/m, …) joins canonical.
+    ds = to_canonical_units(ds, stage="stack")
+    if level.get("depth") is not None:
+        ds = ds.assign(
+            instrument_depth=xr.Variable(
+                (),
+                level["depth"],
+                {
+                    **_stage.IDENTITY_ATTRS["instrument_depth"],
+                    "depth_source": level["depth_source"],
+                },
+            )
+        )
+    # A low-passed file (e.g. RODB .lowedt) would be sampled onto the
+    # stack's steps as if it were full-rate data.
+    if "originator_low_passed" in ds.attrs:
+        raise _LowPassedError(
+            f"low-passed reference data "
+            f"({ds.attrs['originator_low_passed']}); set stack: false "
+            f"on this instrument in the mooring YAML"
+        )
+    # A current meter imported with velocity only (no speed or direction).
+    missing = [
+        var_name
+        for var_name in ("current_speed", "current_direction")
+        if var_name not in ds or not np.isfinite(ds[var_name].values).any()
+    ]
+    if (
+        missing
+        and "adcp_bin_index" not in level
+        and {"east_velocity", "north_velocity"} <= set(ds.data_vars)
+        and np.isfinite(ds["east_velocity"].values).any()
+    ):
+        return _with_speed_direction(ds, missing), True
+    return ds, False
+
+
+def _add_omitted_level(
+    sampled: dict[str, Any],
+    level: Mapping,
+    index: int,
+    exc: Exception,
+    omitted: list[str],
+) -> None:
+    """Record a level that cannot be stacked, keeping every per-level list the same length."""
+    if isinstance(exc, UnitsError):
+        reason = f"units error: {exc}"
+    elif isinstance(exc, _LowPassedError):
+        reason = str(exc)
+    else:
+        reason = f"could not stack it: {exc}"
+    log.warning(
+        f"  omitting {level['instrument_type']} s/n {level['serial']} — {reason}"
+    )
+    omitted.append(f"{level['instrument_type']} s/n {level['serial']} ({reason})")
+    sampled["omitted_indices"].append(index)
+    for values in sampled["scalar_meta"].values():
+        values.append(None)
+    sampled["level_sensor"].append("")
+    for mapped_var in sampled["mapped_vars"]:
+        sampled["level_translation"][mapped_var].append(("none", "{}"))
+
+
+def _check_sample_interval(
+    sampled: dict[str, Any], level: Mapping, index: int, ds: xr.Dataset, dt_seconds: int
+) -> None:
+    """Log the level, and warn once per instrument that samples slower than the step."""
+    interval_seconds = _sample_interval_s(ds["time"].values)
+    interval_text = f"{interval_seconds:.0f}s" if np.isfinite(interval_seconds) else "?"
+    log.debug(
+        f"  [{index:2d}] {level['instrument_type']:10s} s/n {level['serial']:<8}  "
+        f"hab={level['hab']:6.1f} m  dt={interval_text}  "
+        f"({sampled['stage_labels'][-1]})"
+    )
+    parent_serial = paths.adcp_parent_serial(level["serial"])
+    is_one_sample = ds.sizes.get("time", 0) == 1
+    if not (is_one_sample or interval_seconds > dt_seconds):
+        return
+    if parent_serial in sampled["slow_warned"]:
+        return  # an ADCP warns once, not once per bin
+    sampled["slow_warned"].add(parent_serial)
+    pace = "1 sample" if is_one_sample else f"{interval_seconds:.0f} s"
+    sampled["slow"].append(f"{level['instrument_type']} s/n {parent_serial} ({pace})")
+    log.warning(
+        f"  {level['instrument_type']} s/n {parent_serial} has one sample: it fills one step."
+        if is_one_sample
+        else f"  {level['instrument_type']} s/n {parent_serial} samples every "
+        f"{interval_seconds:.0f} s, slower than the {dt_seconds} s step: the steps "
+        f"between its samples are empty in the stack and the grid (set "
+        f"stack: dt_seconds to at least {interval_seconds:.0f} to avoid them)."
+    )
+
+
+def _add_level_values(
+    sampled: dict[str, Any],
+    index: int,
+    ds: xr.Dataset,
+    values: Mapping[str, np.ndarray],
+    n_times: int,
+) -> None:
+    """Put one level's sampled values in ``stacked``; take each variable's attributes from its first level."""
+    var_attrs = sampled["var_attrs"]
+    for var_name in STACK_VARS:
+        level_values = values[var_name]
+        n_values = min(len(level_values), n_times)
+        sampled["stacked"][var_name][index, :n_values] = level_values[:n_values]
+        if not var_attrs[var_name] and var_name in ds.data_vars:
+            var_attrs[var_name] = {
+                key: value
+                for key, value in ds[var_name].attrs.items()
+                if key not in _INSTRUMENT_VAR_ATTRS
+            }
+
+
+def _add_level_records(
+    sampled: dict[str, Any],
+    level: Mapping,
+    ds: xr.Dataset,
+    adcp_parents: Mapping[str, xr.Dataset],
+) -> None:
+    """Add one level's sensor record and its originator flag translations."""
+    # From the instrument's own file (an ADCP's bins and head share its record).
+    is_adcp_level = "adcp_parent_key" in level
+    record_name, record_attrs = sensors._sensor_record(
+        adcp_parents[level["adcp_parent_key"]] if is_adcp_level else level["ds"],
+        level["instrument_type"],
+        paths.adcp_parent_serial(level["serial"]) if is_adcp_level else level["serial"],
+    )
+    sampled["sensor_records"][record_name] = record_attrs
+    sampled["level_sensor"].append(record_name)
+    for mapped_var in sampled["mapped_vars"]:
+        attrs = ds[mapped_var].attrs if mapped_var in ds.data_vars else {}
+        sampled["level_translation"][mapped_var].append(
+            (
+                str(attrs.get("flag_translation", "none")),
+                str(attrs.get("flag_translation_counts", "{}")),
+            )
+        )
+
+
+def _add_level_scalars(
+    sampled: dict[str, Any], index: int, ds: xr.Dataset, level: Mapping
+) -> None:
+    """Add one level's scalar (0-D) variables and its magnetic declination to ``scalar_meta``."""
+    scalar_meta, scalar_attrs = sampled["scalar_meta"], sampled["scalar_attrs"]
+    for var_name, da in ds.data_vars.items():
+        if da.dims or sensors._is_record(var_name):  # time series; sensor records
+            continue
+        if var_name not in scalar_meta:
+            # Back-filled with None for the levels before this variable appeared.
+            scalar_meta[var_name] = [None] * index
+            scalar_attrs[var_name] = dict(da.attrs)
+        scalar_meta[var_name].append(da.values.item())
+
+    # The magnetic declination stage 3 applied (BEAM→ENU), from the global attrs;
+    # before the fill below, so its list is already index + 1 long there.
+    if "magnetic_declination" not in scalar_meta:
+        scalar_meta["magnetic_declination"] = [np.nan] * index
+        scalar_attrs["magnetic_declination"] = {
+            "units": "degrees_east",
+            "long_name": "Magnetic declination (IGRF)",
+        }
+    declination = ds.attrs.get("magnetic_declination")
+    if declination == "UNK":
+        # Stage 3 had no position, so no declination was applied. Name each
+        # physical instrument once (an ADCP expands into _hd/_b## levels that
+        # all share the one declination).
+        label = (
+            f"{level['instrument_type']} s/n "
+            f"{paths.adcp_parent_serial(level['serial'])}"
+        )
+        if label not in sampled["declination_unknown"]:
+            sampled["declination_unknown"].append(label)
+        declination = None
+    scalar_meta["magnetic_declination"].append(
+        float(declination) if declination is not None else np.nan
+    )
+
+    # None for the variables this level does not have.
+    for values in scalar_meta.values():
+        if len(values) < index + 1:
+            values.append(None)
+
+
+def _drop_omitted_levels(
+    sampled: dict[str, Any], mooring_name: str, omitted: list[str]
+) -> list[int]:
+    """Drop the omitted levels from every per-level list in *sampled*; return the kept positions."""
+    # The written stack then has no all-NaN level: N_LEVELS and instruments_omitted agree.
+    omitted_positions = set(sampled["omitted_indices"])
+    n_levels = len(sampled["serials"])
+    kept = [ii for ii in range(n_levels) if ii not in omitted_positions]
     if not kept:
         raise MooringError(
             f"every instrument was omitted — no stack ({mooring_name}): "
             + "; ".join(omitted)
         )
-    if len(kept) < n_instr:
-        serials = [serials[i] for i in kept]
-        habs = [habs[i] for i in kept]
-        instr_types = [instr_types[i] for i in kept]
-        stage_labels = [stage_labels[i] for i in kept]
-        for _v in stacked:
-            stacked[_v] = stacked[_v][kept, :]
-        for _k in scalar_meta:
-            scalar_meta[_k] = [scalar_meta[_k][i] for i in kept]
-        level_sensor = [level_sensor[i] for i in kept]
-        for mv in mapped_vars:
-            level_translation[mv] = [level_translation[mv][i] for i in kept]
-        n_instr = len(kept)
+    if len(kept) == n_levels:
+        return kept
+    for key in ("serials", "habs", "instrument_types", "stage_labels", "level_sensor"):
+        sampled[key] = [sampled[key][ii] for ii in kept]
+    for var_name in sampled["stacked"]:
+        sampled["stacked"][var_name] = sampled["stacked"][var_name][kept, :]
+    for var_name in sampled["scalar_meta"]:
+        sampled["scalar_meta"][var_name] = [
+            sampled["scalar_meta"][var_name][ii] for ii in kept
+        ]
+    for mapped_var in sampled["mapped_vars"]:
+        sampled["level_translation"][mapped_var] = [
+            sampled["level_translation"][mapped_var][ii] for ii in kept
+        ]
+    return kept
 
-    # Build output dataset; skip variables that are entirely NaN. A flag is
-    # written as int8 with the fill rule: a present value with no flag is 0 (not
-    # QC'd), a step with no value is 9 (missing); a present value is never 9.
+
+def _build_data_vars(sampled: Mapping[str, Any], mooring_name: str) -> dict:
+    """Return the stack's (N_LEVELS, time) variables; a variable entirely NaN is not written."""
+    stacked, var_attrs = sampled["stacked"], sampled["var_attrs"]
     data_vars: dict = {}
-    for vname in STACK_VARS:
-        if np.all(np.isnan(stacked[vname])):
+    for var_name in STACK_VARS:
+        if np.all(np.isnan(stacked[var_name])):
             continue
-        values = stacked[vname]
-        if _is_flag(vname):
-            parent = stacked.get(_flag_parent(vname))
+        values = stacked[var_name]
+        if _is_flag(var_name):
+            parent = stacked.get(_flag_parent(var_name))
             if parent is not None and np.all(np.isnan(parent)):
                 continue  # the variable itself is not written
-            present = np.isfinite(parent) if parent is not None else np.isfinite(values)
-            values = np.where(
-                np.isfinite(values),
-                values,
-                np.where(present, params.QC_NOT_EVALUATED, params.QC_MISSING),
-            ).astype(np.int8)
-            if parent is not None:
-                values[~present] = params.QC_MISSING
-                # 9 means missing: a value that is there is at most unknown.
-                wrong = present & (values == params.QC_MISSING)
-                if wrong.any():
-                    log.warning(
-                        f"  {mooring_name}: {int(wrong.sum())} {vname} values that "
-                        "are there were flagged missing (9); written 0 (unknown)"
-                    )
-                    values[wrong] = params.QC_NOT_EVALUATED
-        data_vars[vname] = xr.Variable(
-            ("N_LEVELS", "time"), values, attrs=var_attrs[vname]
+            values = _flag_values(var_name, values, parent, mooring_name)
+        data_vars[var_name] = xr.Variable(
+            ("N_LEVELS", "time"), values, attrs=var_attrs[var_name]
         )
-    for mv in mapped_vars:
-        if mv not in data_vars:
+    return data_vars
+
+
+def _flag_values(
+    var_name: str, values: np.ndarray, parent: np.ndarray | None, mooring_name: str
+) -> np.ndarray:
+    """Return a flag as int8: 0 (not QC'd) for a value with no flag, 9 for no value, never 9 for a value."""
+    present_mask = np.isfinite(parent) if parent is not None else np.isfinite(values)
+    values = np.where(
+        np.isfinite(values),
+        values,
+        np.where(present_mask, params.QC_NOT_EVALUATED, params.QC_MISSING),
+    ).astype(np.int8)
+    if parent is None:
+        return values
+    values[~present_mask] = params.QC_MISSING
+    # 9 means missing: a value that is there is at most unknown.
+    wrong_mask = present_mask & (values == params.QC_MISSING)
+    if wrong_mask.any():
+        log.warning(
+            f"  {mooring_name}: {int(wrong_mask.sum())} {var_name} values that "
+            "are there were flagged missing (9); written 0 (unknown)"
+        )
+        values[wrong_mask] = params.QC_NOT_EVALUATED
+    return values
+
+
+def _add_flag_translations(data_vars: dict, sampled: Mapping[str, Any]) -> None:
+    """Add each written mapped flag's originator dictionary and counts, per level."""
+    for mapped_var in sampled["mapped_vars"]:
+        if mapped_var not in data_vars:
             continue
-        var = mv.removesuffix(MAPPED_SUFFIX)
-        data_vars[f"{var}_flag_translation"] = xr.Variable(
+        translations = sampled["level_translation"][mapped_var]
+        var_name = mapped_var.removesuffix(MAPPED_SUFFIX)
+        data_vars[f"{var_name}_flag_translation"] = xr.Variable(
             "N_LEVELS",
-            np.array([t for t, _ in level_translation[mv]]),
+            np.array([translation for translation, _ in translations]),
             {
-                "long_name": f"originator flag dictionary for {var} (number word -> "
+                "long_name": f"originator flag dictionary for {var_name} (number word -> "
                 "ours), per level",
                 "comment": "translated by meaning into the nearest severity bucket; "
                 "none: the instrument has no originator flags",
             },
         )
-        data_vars[f"{var}_flag_translation_counts"] = xr.Variable(
+        data_vars[f"{var_name}_flag_translation_counts"] = xr.Variable(
             "N_LEVELS",
-            np.array([c for _, c in level_translation[mv]]),
-            {"long_name": f"originator flag samples per number for {var} (JSON)"},
+            np.array([counts for _, counts in translations]),
+            {"long_name": f"originator flag samples per number for {var_name} (JSON)"},
         )
 
-    # Physics derived here use only the values the rule does not hide.
-    def _usable(name: str) -> np.ndarray:
-        values = stacked[name].copy()
-        hide = flags_for(rule, name)
-        for flag in (f"{name}_qc", f"{name}{MAPPED_SUFFIX}"):
-            if flag in data_vars:
-                values[np.isin(data_vars[flag].values, hide)] = np.nan
-        return values
 
-    # Compute potential density from stacked T, S, P
-    ref_p = int(mooring_dict.get("density_reference", params.DENSITY_REFERENCE))
-    if (
-        "temperature" in data_vars
-        and "salinity" in data_vars
-        and "pressure" in data_vars
-    ):
-        try:
-            import gsw
+def _unmasked_values(
+    stacked: Mapping[str, np.ndarray], data_vars: Mapping, mask_rule: Any, var_name: str
+) -> np.ndarray:
+    """Return a copy of a stacked variable with the values the mask rule hides set to NaN."""
+    values = stacked[var_name].copy()
+    hidden_flags = flags_for(mask_rule, var_name)
+    for flag in (f"{var_name}_qc", f"{var_name}{MAPPED_SUFFIX}"):
+        if flag in data_vars:
+            values[np.isin(data_vars[flag].values, hidden_flags)] = np.nan
+    return values
 
-            lat, lon = parse_latlon(mooring_dict)
-            T_arr = _usable("temperature")
-            SP_arr = _usable("salinity")
-            P_arr = _usable("pressure")
-            SA = gsw.SA_from_SP(SP_arr, P_arr, lon, lat)
-            CT = gsw.CT_from_t(SA, T_arr, P_arr)
-            sigma_vals = potential_density_anomaly(
-                SA, CT, ref_p, temperature=T_arr, pressure=P_arr
-            )
-            if not np.all(np.isnan(sigma_vals)):
-                entry = _SIGMA_ENTRY.get(ref_p)
-                vname = f"sigma{ref_p // 1000}" if entry else f"sigma_{ref_p}"
-                attrs = (
-                    params.cf_attrs(entry)
-                    if entry
-                    else {
-                        "units": "kg m-3",
-                        "long_name": f"Potential density anomaly referenced to {ref_p} dbar",
-                    }
-                )
-                attrs["reference_pressure_dbar"] = ref_p
-                data_vars[vname] = xr.Variable(("N_LEVELS", "time"), sigma_vals, attrs)
-        except Exception as exc:  # noqa: BLE001  — gsw failure must not abort stack
-            log.warning(f"  could not compute potential density: {exc}")
 
-    # velocity_flag: element-wise worst QC flag across east/north/up velocity.
-    # Velocity is stored unmasked in the stack; this combined flag is what the
-    # grid step (and users) should apply before using velocity values.
-    _vel_qc_keys = [
-        v
-        for v in ("east_velocity_qc", "north_velocity_qc", "up_velocity_qc")
-        if v in data_vars
+def _add_potential_density(
+    data_vars: dict,
+    stacked: Mapping[str, np.ndarray],
+    mask_rule: Any,
+    mooring_dict: Mapping,
+) -> None:
+    """Add the potential density anomaly from the stacked T, S, P the rule does not hide."""
+    pressure_reference = int(
+        mooring_dict.get("density_reference", params.DENSITY_REFERENCE)
+    )
+    if not {"temperature", "salinity", "pressure"} <= data_vars.keys():
+        return
+    try:
+        import gsw
+
+        latitude, longitude = parse_latlon(mooring_dict)
+        temperature = _unmasked_values(stacked, data_vars, mask_rule, "temperature")
+        salinity = _unmasked_values(stacked, data_vars, mask_rule, "salinity")
+        pressure = _unmasked_values(stacked, data_vars, mask_rule, "pressure")
+        SA = gsw.SA_from_SP(salinity, pressure, longitude, latitude)
+        CT = gsw.CT_from_t(SA, temperature, pressure)
+        sigma = potential_density_anomaly(
+            SA, CT, pressure_reference, temperature=temperature, pressure=pressure
+        )
+        if np.all(np.isnan(sigma)):
+            return
+        entry = _SIGMA_ENTRY.get(pressure_reference)
+        var_name = (
+            f"sigma{pressure_reference // 1000}"
+            if entry
+            else f"sigma_{pressure_reference}"
+        )
+        attrs = (
+            params.cf_attrs(entry)
+            if entry
+            else {
+                "units": "kg m-3",
+                "long_name": "Potential density anomaly referenced to "
+                f"{pressure_reference} dbar",
+            }
+        )
+        attrs["reference_pressure_dbar"] = pressure_reference
+        data_vars[var_name] = xr.Variable(("N_LEVELS", "time"), sigma, attrs)
+    except Exception as exc:  # noqa: BLE001  — gsw failure must not abort stack
+        log.warning(f"  could not compute potential density: {exc}")
+
+
+def _add_velocity_flag(data_vars: dict, stacked: Mapping[str, np.ndarray]) -> None:
+    """Add ``velocity_flag``, the worst of the east/north/up velocity flags."""
+    # Velocity is stored unmasked in the stack; this combined flag is what the grid
+    # step (and users) should apply before using velocity values.
+    velocity_flags = [
+        var_name
+        for var_name in ("east_velocity_qc", "north_velocity_qc", "up_velocity_qc")
+        if var_name in data_vars
     ]
-    if _vel_qc_keys:
-        n_lev_v, n_t_v = (
-            stacked["east_velocity_qc"].shape
-            if "east_velocity_qc" in stacked
-            else (0, 0)
+    if not velocity_flags:
+        return
+    n_levels, n_times = (
+        stacked["east_velocity_qc"].shape if "east_velocity_qc" in stacked else (0, 0)
+    )
+    if n_levels == 0:
+        return
+    # int8 so flag_values (also int8) matches the variable dtype (CF).
+    worst = np.zeros((n_levels, n_times), dtype=np.int8)  # 0 = weakest
+    for flag in velocity_flags:
+        worst = _worst_flag(worst, data_vars[flag].values).astype(np.int8)
+    data_vars["velocity_flag"] = xr.Variable(
+        ("N_LEVELS", "time"),
+        worst,
+        {
+            "long_name": "Combined velocity QC flag (worst of east/north/up)",
+            "comment": (
+                "Worst OceanSITES flag across east/north/up_velocity; "
+                "apply to the velocity components before use."
+            ),
+            "flag_values": params.QC_FLAG_VALUES_I8,
+            "flag_meanings": params.QC_FLAG_MEANINGS,
+            "conventions": params.QC_CONVENTION,
+        },
+    )
+
+
+def _add_tilt_from_pressure(
+    data_vars: dict, sampled: Mapping[str, Any], mask_rule: Any
+) -> None:
+    """Add the tilt estimated from the pressure difference between a level and one above it."""
+    # The reference is the nearest level above at least MIN_TILT_HAB_SEPARATION_M away
+    # in hab with some finite pressure, ADCP levels excepted (transducer pressure is
+    # unsuitable; bin pressures shift with tilt). Line length = hab[ref] - hab[level]
+    # (m, YAML); dP = pressure[level] - pressure[ref] (dbar ~ m, > 0 when upright);
+    # tilt = arccos(dP / line length), degrees from vertical.
+    habs, serials = sampled["habs"], sampled["serials"]
+    if "pressure" not in data_vars or len(habs) <= 1:
+        return
+    try:
+        pressure = _unmasked_values(
+            sampled["stacked"], data_vars, mask_rule, "pressure"
+        )  # (N_LEVELS, time)
+        n_levels = len(habs)
+        tilt = np.full_like(pressure, np.nan)
+        reference_habs = np.full(n_levels, np.nan)  # hab of the reference level
+        reference_serials = np.array([""] * n_levels, dtype=object)
+        usable_mask = np.array(
+            [
+                np.any(np.isfinite(pressure[ii, :]))
+                and str(sampled["instrument_types"][ii]).lower() != "adcp"
+                for ii in range(n_levels)
+            ]
         )
-        if n_lev_v > 0:
-            # int8 so flag_values (also int8) matches the variable dtype (CF).
-            vel_flag = np.zeros((n_lev_v, n_t_v), dtype=np.int8)  # 0 = weakest
-            for _qk in _vel_qc_keys:
-                vel_flag = _worst_flag(vel_flag, data_vars[_qk].values).astype(np.int8)
-            data_vars["velocity_flag"] = xr.Variable(
-                ("N_LEVELS", "time"),
-                vel_flag,
-                {
-                    "long_name": "Combined velocity QC flag (worst of east/north/up)",
-                    "comment": (
-                        "Worst OceanSITES flag across east/north/up_velocity; "
-                        "apply to the velocity components before use."
-                    ),
-                    "flag_values": params.QC_FLAG_VALUES_I8,
-                    "flag_meanings": params.QC_FLAG_MEANINGS,
-                    "conventions": params.QC_CONVENTION,
-                },
+        for ii in range(n_levels):
+            if not usable_mask[ii]:
+                continue
+            reference = _tilt_reference_index(ii, habs, usable_mask)
+            if reference is None:
+                continue
+            line_length_m = float(habs[reference]) - float(habs[ii])
+            reference_habs[ii] = float(habs[reference])
+            reference_serials[ii] = str(serials[reference])
+            pressure_difference = pressure[ii, :] - pressure[reference, :]
+            ratio = np.clip(pressure_difference / line_length_m, 0.0, 1.0)
+            tilt[ii, :] = np.degrees(np.arccos(ratio))
+            tilt[ii, ~np.isfinite(pressure_difference)] = np.nan
+            log.debug(
+                f"  tilt_from_pressure[{ii}] s/n {serials[ii]} ({habs[ii]:.0f} m): "
+                f"ref s/n {serials[reference]} ({habs[reference]:.0f} m, "
+                f"rope={line_length_m:.0f} m)"
             )
+        data_vars["tilt_from_pressure"] = xr.Variable(
+            ("N_LEVELS", "time"),
+            tilt,
+            {
+                "units": "degree",
+                "long_name": "Tilt estimated from pressure difference",
+                "comment": (
+                    "arccos(ΔP / rope_length) where ΔP = pressure[i] - pressure[ref] "
+                    "and rope_length = hab[ref] - hab[i] from mooring YAML; "
+                    "ref is the nearest instrument ≥10 m above i with valid pressure."
+                ),
+            },
+        )
+        data_vars["tilt_pressure_ref_hab"] = xr.Variable(
+            ("N_LEVELS",),
+            reference_habs,
+            {
+                "units": "m",
+                "long_name": "Height above bottom of the pressure reference instrument used for tilt",
+            },
+        )
+        data_vars["tilt_pressure_ref_serial"] = xr.Variable(
+            ("N_LEVELS",),
+            reference_serials,
+            {
+                "long_name": "Serial number of the pressure reference instrument used for tilt"
+            },
+        )
+    except Exception as exc:  # noqa: BLE001  — optional derived var; must not abort stack
+        log.warning(f"  could not compute tilt_from_pressure: {exc}")
 
-    # Tilt estimated from pressure difference between two instrument levels.
-    # For each level i, find the nearest level j above it that is ≥10 m away
-    # in hab AND has at least some finite pressure data.  Instruments close
-    # together (e.g. a microcat strapped to an Aquadopp frame) are skipped.
-    #   rope_length = hab[j] - hab[i]            (m, from YAML)
-    #   ΔP          = pressure[i,:] - pressure[j,:]   (dbar ≈ m, >0 when upright)
-    #   tilt        = arccos(ΔP / rope_length)   (degrees from vertical; 0 = upright)
-    _MIN_HAB_SEP = 10.0  # minimum hab separation (m) to use as reference
-    if "pressure" in data_vars and len(habs) > 1:
-        try:
-            p_arr = _usable("pressure")  # (N_LEVELS, time) numpy array
-            n_lev = len(habs)
-            tilt_p = np.full_like(p_arr, np.nan)
-            ref_hab_arr = np.full(n_lev, np.nan)  # hab of the reference level
-            ref_serial_arr = np.array([""] * n_lev, dtype=object)
-            # pre-compute which levels have any valid pressure
-            _has_p = np.array([np.any(np.isfinite(p_arr[k, :])) for k in range(n_lev)])
-            _is_adcp = [t.lower() == "adcp" for t in instr_types]
-            for i in range(n_lev):
-                if not _has_p[i]:
-                    continue
-                if _is_adcp[i]:
-                    continue  # ADCP transducer pressure is not suitable for tilt
-                # Find nearest level above i that is ≥_MIN_HAB_SEP away with pressure,
-                # excluding ADCP levels as reference (their bin pressures shift with tilt).
-                ref_j = None
-                for j in range(i + 1, n_lev):
-                    if float(habs[j]) - float(habs[i]) < _MIN_HAB_SEP:
-                        continue
-                    if not _has_p[j]:
-                        continue
-                    if _is_adcp[j]:
-                        continue
-                    ref_j = j
-                    break  # first valid j = nearest ≥10 m above
-                if ref_j is None:
-                    continue
-                rope = float(habs[ref_j]) - float(habs[i])
-                ref_hab_arr[i] = float(habs[ref_j])
-                ref_serial_arr[i] = str(serials[ref_j])
-                delta_p = p_arr[i, :] - p_arr[ref_j, :]
-                ratio = np.clip(delta_p / rope, 0.0, 1.0)
-                tilt_p[i, :] = np.degrees(np.arccos(ratio))
-                tilt_p[i, ~np.isfinite(delta_p)] = np.nan
-                log.debug(
-                    f"  tilt_from_pressure[{i}] s/n {serials[i]} ({habs[i]:.0f} m): "
-                    f"ref s/n {serials[ref_j]} ({habs[ref_j]:.0f} m, "
-                    f"rope={rope:.0f} m)"
-                )
-            data_vars["tilt_from_pressure"] = xr.Variable(
-                ("N_LEVELS", "time"),
-                tilt_p,
-                {
-                    "units": "degree",
-                    "long_name": "Tilt estimated from pressure difference",
-                    "comment": (
-                        "arccos(ΔP / rope_length) where ΔP = pressure[i] - pressure[ref] "
-                        "and rope_length = hab[ref] - hab[i] from mooring YAML; "
-                        "ref is the nearest instrument ≥10 m above i with valid pressure."
-                    ),
-                },
-            )
-            data_vars["tilt_pressure_ref_hab"] = xr.Variable(
-                ("N_LEVELS",),
-                ref_hab_arr,
-                {
-                    "units": "m",
-                    "long_name": "Height above bottom of the pressure reference instrument used for tilt",
-                },
-            )
-            data_vars["tilt_pressure_ref_serial"] = xr.Variable(
-                ("N_LEVELS",),
-                ref_serial_arr,
-                {
-                    "long_name": "Serial number of the pressure reference instrument used for tilt"
-                },
-            )
-        except Exception as exc:  # noqa: BLE001  — optional derived var; must not abort stack
-            log.warning(f"  could not compute tilt_from_pressure: {exc}")
 
-    # The instruments' sensor records, and which one each level came from.
-    for name, attrs in sensor_records.items():
-        if name in level_sensor:
-            data_vars[name] = xr.Variable((), np.int8(0), attrs=attrs)
+def _tilt_reference_index(
+    index: int, habs: Sequence[float], usable_mask: np.ndarray
+) -> int | None:
+    """Return the nearest usable level at least ``MIN_TILT_HAB_SEPARATION_M`` above *index*, or None."""
+    for jj in range(index + 1, len(habs)):
+        if float(habs[jj]) - float(habs[index]) < MIN_TILT_HAB_SEPARATION_M:
+            continue
+        if usable_mask[jj]:
+            return jj
+    return None
+
+
+def _add_sensor_records(data_vars: dict, sampled: Mapping[str, Any]) -> None:
+    """Add the instruments' sensor records and which one each level came from."""
+    level_sensor = sampled["level_sensor"]
+    for record_name, attrs in sampled["sensor_records"].items():
+        if record_name in level_sensor:
+            data_vars[record_name] = xr.Variable((), np.int8(0), attrs=attrs)
     if any(level_sensor):
         data_vars["sensor"] = xr.Variable(
             ("N_LEVELS",),
@@ -1011,54 +1223,61 @@ def stack(  # noqa: C901
             },
         )
 
-    # Coordinate names — exclude these from scalar metadata to avoid name conflicts
-    _coord_names = {"serial", "hab", "instrument_type", "instrument", "time"}
 
-    # Add scalar metadata — collapse to 0-D when all non-NaN values are identical,
-    # otherwise store as (N_LEVELS,) with one entry per instrument.
-    for vname, values_list in scalar_meta.items():
-        if vname in _coord_names:
+def _add_scalar_metadata(data_vars: dict, sampled: Mapping[str, Any]) -> None:
+    """Add the levels' scalar metadata: 0-D when every value agrees, else one per level."""
+    for var_name, values in sampled["scalar_meta"].items():
+        if var_name in _LEVEL_COORDINATE_NAMES:
             continue
-        try:
-            if any(isinstance(v, str) for v in values_list):
-                raise TypeError("text, kept as text")  # e.g. "8080" serials
-            arr = np.array(
-                [v if v is not None else np.nan for v in values_list],
-                dtype=np.float64,
-            )
-            unique_finite = np.unique(arr[np.isfinite(arr)])
-            if vname == "magnetic_declination" and decl_unknown:
-                # Keep one value per level so the unknown ones stay NaN, and name them.
-                attrs = dict(scalar_attrs[vname])
-                attrs["comment"] = (
-                    "declination unknown (no mooring position at stage 3; not "
-                    "applied) for: " + "; ".join(decl_unknown)
-                )
-                data_vars[vname] = xr.Variable(("N_LEVELS",), arr, attrs=attrs)
-            elif len(unique_finite) <= 1:
-                val = float(unique_finite[0]) if len(unique_finite) == 1 else np.nan
-                data_vars[vname] = xr.Variable((), val, attrs=scalar_attrs[vname])
-            else:
-                data_vars[vname] = xr.Variable(
-                    ("N_LEVELS",), arr, attrs=scalar_attrs[vname]
-                )
-        except (ValueError, TypeError):
-            arr = np.array([str(v) if v is not None else "" for v in values_list])
-            unique_vals = np.unique(arr)
-            if len(unique_vals) == 1:
-                data_vars[vname] = xr.Variable(
-                    (), unique_vals[0], attrs=scalar_attrs[vname]
-                )
-            else:
-                data_vars[vname] = xr.Variable(
-                    ("N_LEVELS",), arr, attrs=scalar_attrs[vname]
-                )
+        data_vars[var_name] = _scalar_variable(
+            var_name,
+            values,
+            sampled["scalar_attrs"][var_name],
+            sampled["declination_unknown"],
+        )
 
-    has_bins = any("_adcp_bin_idx" in info for info in instruments)
+
+def _scalar_variable(
+    var_name: str, values: list, attrs: Mapping, declination_unknown: list[str]
+) -> xr.Variable:
+    """Return one scalar metadata variable: a number or text, 0-D or per level."""
+    try:
+        if any(isinstance(value, str) for value in values):
+            raise TypeError("text, kept as text")  # e.g. "8080" serials
+        numbers = np.array(
+            [value if value is not None else np.nan for value in values],
+            dtype=np.float64,
+        )
+        unique_finite = np.unique(numbers[np.isfinite(numbers)])
+        if var_name == "magnetic_declination" and declination_unknown:
+            # One value per level so the unknown ones stay NaN, and name them.
+            named = dict(attrs)
+            named["comment"] = (
+                "declination unknown (no mooring position at stage 3; not "
+                "applied) for: " + "; ".join(declination_unknown)
+            )
+            return xr.Variable(("N_LEVELS",), numbers, attrs=named)
+        if len(unique_finite) <= 1:
+            value = float(unique_finite[0]) if len(unique_finite) == 1 else np.nan
+            return xr.Variable((), value, attrs=attrs)
+        return xr.Variable(("N_LEVELS",), numbers, attrs=attrs)
+    except (ValueError, TypeError):
+        texts = np.array([str(value) if value is not None else "" for value in values])
+        unique_texts = np.unique(texts)
+        if len(unique_texts) == 1:
+            return xr.Variable((), unique_texts[0], attrs=attrs)
+        return xr.Variable(("N_LEVELS",), texts, attrs=attrs)
+
+
+def _add_derived_comments(
+    data_vars: dict, levels: Sequence[Mapping], speed_derived: list[str]
+) -> None:
+    """Say which levels' speed and direction were derived here, and how a bin's depth is set."""
+    has_bins = any("adcp_bin_index" in level for level in levels)
     if speed_derived:
-        for name in ("current_speed", "current_direction"):
-            if name in data_vars:
-                data_vars[name].attrs["comment"] = (
+        for var_name in ("current_speed", "current_direction"):
+            if var_name in data_vars:
+                data_vars[var_name].attrs["comment"] = (
                     "from east_velocity and north_velocity when stacked, for "
                     + ("ADCP bins and for: " if has_bins else "")
                     + "; ".join(speed_derived)
@@ -1070,6 +1289,17 @@ def stack(  # noqa: C901
             "bin's height above bottom"
         ).lstrip("; ")
 
+
+def _build_stack_dataset(
+    data_vars: dict,
+    common_time: np.ndarray,
+    sampled: Mapping[str, Any],
+    mooring_dict: Mapping,
+    window: tuple[np.datetime64, np.datetime64, int],
+    mask_rule: Any,
+) -> xr.Dataset:
+    """Return the stack dataset: variables, level coordinates, global attributes and history."""
+    deployment_time, recovery_time, dt_seconds = window
     ds_out = xr.Dataset(
         data_vars,
         coords={
@@ -1080,7 +1310,7 @@ def stack(  # noqa: C901
             ),
             "serial": xr.Variable(
                 "N_LEVELS",
-                np.array(serials),
+                np.array(sampled["serials"]),
                 {
                     "long_name": "level key: the instrument serial, with _b01… for "
                     "an ADCP's bins and _hd for its head data"
@@ -1088,18 +1318,21 @@ def stack(  # noqa: C901
             ),
             "hab": xr.Variable(
                 "N_LEVELS",
-                np.array(habs),
+                np.array(sampled["habs"]),
                 {"units": "m", "long_name": "height above bottom"},
             ),
             "instrument_type": xr.Variable(
                 "N_LEVELS",
-                np.array(instr_types),
+                np.array(sampled["instrument_types"]),
                 {"long_name": "instrument type"},
             ),
             "source_stage": xr.Variable(
                 "N_LEVELS",
                 np.array(
-                    [int(label.removeprefix("stage") or 0) for label in stage_labels],
+                    [
+                        int(label.removeprefix("stage") or 0)
+                        for label in sampled["stage_labels"]
+                    ],
                     dtype=np.int8,
                 ),
                 {
@@ -1115,10 +1348,10 @@ def stack(  # noqa: C901
     ds_out.attrs.update(
         {
             **mooring_attrs(mooring_dict),
-            "deployment_time": _stage.iso_time(deploy_time),
-            "recovery_time": _stage.iso_time(recover_time),
+            "deployment_time": _stage.iso_time(deployment_time),
+            "recovery_time": _stage.iso_time(recovery_time),
             "dt_seconds": dt_seconds,
-            STACK_ATTR: to_json(rule),
+            STACK_ATTR: to_json(mask_rule),
             "stack_mask_flag_sources": FLAG_SOURCES,
             # What built this stack, as text a mooring YAML can take back.
             "deployment_settings": _mooring.settings_yaml(
@@ -1132,46 +1365,47 @@ def stack(  # noqa: C901
     # back as written (no entry separator inside a note).
     append_history(
         ds_out,
-        f"stack: {n_instr} instruments placed on a {dt_seconds} s time axis (whole "
-        f"multiples of {dt_seconds} s), each step taking the instrument's nearest "
-        f"sample within ±{dt_seconds / 2:g} s, with no interpolation or averaging in "
-        "time, steps with no sample left empty",
+        f"stack: {len(sampled['serials'])} instruments placed on a {dt_seconds} s "
+        f"time axis (whole multiples of {dt_seconds} s), each step taking the "
+        f"instrument's nearest sample within ±{dt_seconds / 2:g} s, with no "
+        "interpolation or averaging in time, steps with no sample left empty",
     )
     append_history(
         ds_out,
-        f"flags: values flagged {mask_flags_text(rule)} by oceanarray or the "
+        f"flags: values flagged {mask_flags_text(mask_rule)} by oceanarray or the "
         "originator hidden on the stack pages and left out of the grid "
         f"({STACK_ATTR})",
     )
+    return ds_out
 
+
+def _add_attribution(
+    ds_out: xr.Dataset, kept_levels: Sequence[Mapping], mooring_name: str
+) -> None:
+    """Add the people, the data sources and citation, and each level's originator file."""
     # The people stage 1 cleaned for each instrument, joined without repeats. A
     # stage file whose stage 1 predates people cleaning contributes none: it is
     # named in people_not_cleaned, and concat refuses the stack.
-    kept_infos = [
-        info
-        for i, info in enumerate(instruments)
-        if i not in _omitted_set and info.get("ds") is not None
-    ]
     not_cleaned = sorted(
         {
-            f"{info['instrument']} s/n {paths.adcp_parent_serial(info['serial'])}"
-            for info in kept_infos
-            if not attribution.cleaned_at_stage1(info["ds"].attrs)
+            f"{level['instrument_type']} s/n {paths.adcp_parent_serial(level['serial'])}"
+            for level in kept_levels
+            if not attribution.cleaned_at_stage1(level["ds"].attrs)
         }
     )
     ds_out.attrs.update(
         attribution.to_attrs(
             attribution.merge_people(
-                attribution.read_own(info["ds"].attrs)
-                for info in kept_infos
-                if attribution.cleaned_at_stage1(info["ds"].attrs)
+                attribution.read_own(level["ds"].attrs)
+                for level in kept_levels
+                if attribution.cleaned_at_stage1(level["ds"].attrs)
             )
         )
     )
     # Where the data came from (stage 1's source_*): one package per mooring, so one
     # value each; a second value is kept beside the first, with a warning.
     sources = attribution.join_sources(
-        [info["ds"].attrs for info in kept_infos],
+        [level["ds"].attrs for level in kept_levels],
         what="the stage files (one mooring is expected to come from one data package)",
     )
     ds_out.attrs.update(sources)
@@ -1185,90 +1419,137 @@ def stack(  # noqa: C901
             f"cleaned people; their people are left out (rerun from stage 1): "
             f"{'; '.join(not_cleaned)}"
         )
-
     # What each imported level's originator file was, and what its originators say
     # of the deployment (a file with no originator adds nothing).
-    _add_originator_levels(ds_out, kept_infos)
-    ds_out.attrs.update(_originator_globals(kept_infos))
+    _add_originator_levels(ds_out, kept_levels)
+    ds_out.attrs.update(_originator_globals(kept_levels))
 
+
+def _apply_stack_layout(ds_out: xr.Dataset) -> xr.Dataset:
+    """Return the stack as written: no beam velocities or all-zero variables, time first, canonical units."""
     # Beam velocities are superseded by ENU components in the stacked file.
-    beam_vel_vars = [v for v in ds_out.data_vars if v.startswith("velocity_beam")]
-    if beam_vel_vars:
-        ds_out = ds_out.drop_vars(beam_vel_vars)
+    beam_velocities = [
+        var_name
+        for var_name in ds_out.data_vars
+        if var_name.startswith("velocity_beam")
+    ]
+    if beam_velocities:
+        ds_out = ds_out.drop_vars(beam_velocities)
     ds_out = drop_all_zero_vars(ds_out, ["amplitude_beam", "analog_input_"])
     # OceanSITES convention: time is the unlimited (first) dimension.
     ds_out = ds_out.transpose("time", "N_LEVELS")
     ds_out = to_canonical_units(ds_out, stage="stack")
     ds_out.attrs["data_mode"] = "P"
+    return ds_out
+
+
+def _add_stage2_notes(
+    ds_out: xr.Dataset, sampled: Mapping[str, Any], stage2_reason: str
+) -> None:
+    """Name the levels stacked from stage 2, and those whose velocities that leaves magnetic or absent."""
+    serials, stage_labels = sampled["serials"], sampled["stage_labels"]
     at_stage2 = sorted(
-        {s for s, label in zip(serials, stage_labels, strict=True) if label == "stage2"}
+        {
+            serial
+            for serial, label in zip(serials, stage_labels, strict=True)
+            if label == "stage2"
+        }
     )
-    if at_stage2:
-        ds_out.attrs["stage2_instruments"] = " ".join(at_stage2)
-        ds_out.attrs["stage2_reason"] = stage2_reason
-        # Stage 2 has no magnetic declination: name the levels whose east/north
-        # velocities are therefore referenced to magnetic north (an originator that
-        # rotated to true north excepted).
-        if "east_velocity" in ds_out:
-            rotated = ds_out.get("originator_magnetic_declination")
-            magnetic = sorted(
-                {
-                    s
-                    for i, (s, label) in enumerate(
-                        zip(serials, stage_labels, strict=True)
-                    )
-                    if label == "stage2"
-                    and np.isfinite(ds_out["east_velocity"].isel(N_LEVELS=i)).any()
-                    and (rotated is None or not rotated.values[i])
-                }
+    if not at_stage2:
+        return
+    ds_out.attrs["stage2_instruments"] = " ".join(at_stage2)
+    ds_out.attrs["stage2_reason"] = stage2_reason
+    # Stage 2 has no magnetic declination: name the levels whose east/north
+    # velocities are therefore referenced to magnetic north (an originator that
+    # rotated to true north excepted).
+    if "east_velocity" in ds_out:
+        magnetic = _stage2_magnetic_levels(ds_out, serials, stage_labels)
+        if magnetic:
+            ds_out.attrs["stage2_magnetic_north"] = " ".join(magnetic)
+            # The CF standard names mean true north/east; not so for these.
+            for var_name in ("east_velocity", "north_velocity", "current_direction"):
+                if var_name in ds_out:
+                    ds_out[var_name].attrs.pop("standard_name", None)
+    # Current meters whose stage-2 velocities are in instrument coordinates
+    # (beam or XYZ): stage 3 rotates them to east/north, so the stack has none.
+    if "instrument_type" in ds_out:
+        without_velocity = _stage2_levels_without_velocity(
+            ds_out, serials, stage_labels
+        )
+        if without_velocity:
+            ds_out.attrs["stage2_no_velocity"] = " ".join(without_velocity)
+    log.warning(f"  stacked from stage 2 ({stage2_reason}): {' '.join(at_stage2)}")
+
+
+def _stage2_magnetic_levels(
+    ds_out: xr.Dataset, serials: Sequence[str], stage_labels: Sequence[str]
+) -> list[str]:
+    """Return the stage-2 levels with east velocity that the originator did not rotate to true north."""
+    originator_declination = ds_out.get("originator_magnetic_declination")
+    return sorted(
+        {
+            serial
+            for ii, (serial, label) in enumerate(
+                zip(serials, stage_labels, strict=True)
             )
-            if magnetic:
-                ds_out.attrs["stage2_magnetic_north"] = " ".join(magnetic)
-                # The CF standard names mean true north/east; not so for these.
-                for name in ("east_velocity", "north_velocity", "current_direction"):
-                    if name in ds_out:
-                        ds_out[name].attrs.pop("standard_name", None)
-        # Current meters whose stage-2 velocities are in instrument coordinates
-        # (beam or XYZ): stage 3 rotates them to east/north, so the stack has none.
-        if "instrument_type" in ds_out:
-            has_enu = "east_velocity" in ds_out
-            no_velocity = sorted(
-                {
-                    s
-                    for i, (s, label, itype) in enumerate(
-                        zip(
-                            serials,
-                            stage_labels,
-                            ds_out["instrument_type"].values,
-                            strict=True,
-                        )
-                    )
-                    if label == "stage2"
-                    and str(itype).lower() in ("aquadopp", "adcp")
-                    and not (
-                        has_enu
-                        and np.isfinite(ds_out["east_velocity"].isel(N_LEVELS=i)).any()
-                    )
-                }
+            if label == "stage2"
+            and np.isfinite(ds_out["east_velocity"].isel(N_LEVELS=ii)).any()
+            and (
+                originator_declination is None or not originator_declination.values[ii]
             )
-            if no_velocity:
-                ds_out.attrs["stage2_no_velocity"] = " ".join(no_velocity)
-        log.warning(f"  stacked from stage 2 ({stage2_reason}): {' '.join(at_stage2)}")
-    # The tilt QC limits stage 3 applied, for the tilt panel's lines.
-    tilt = {
-        (float(a["tilt_suspect_threshold"]), float(a["tilt_fail_threshold"]))
-        for a in (info["ds"].attrs for info in kept_infos)
-        if "tilt_suspect_threshold" in a and "tilt_fail_threshold" in a
+        }
+    )
+
+
+def _stage2_levels_without_velocity(
+    ds_out: xr.Dataset, serials: Sequence[str], stage_labels: Sequence[str]
+) -> list[str]:
+    """Return the stage-2 current-meter levels with no east velocity in the stack."""
+    has_enu = "east_velocity" in ds_out
+    return sorted(
+        {
+            serial
+            for ii, (serial, label, instrument_type) in enumerate(
+                zip(
+                    serials,
+                    stage_labels,
+                    ds_out["instrument_type"].values,
+                    strict=True,
+                )
+            )
+            if label == "stage2"
+            and str(instrument_type).lower() in ("aquadopp", "adcp")
+            and not (
+                has_enu and np.isfinite(ds_out["east_velocity"].isel(N_LEVELS=ii)).any()
+            )
+        }
+    )
+
+
+def _add_tilt_limits(
+    ds_out: xr.Dataset, kept_levels: Sequence[Mapping], mooring_name: str
+) -> None:
+    """Add the tilt QC limits stage 3 applied, for the tilt panel's lines, when they agree."""
+    limits = {
+        (float(attrs["tilt_suspect_threshold"]), float(attrs["tilt_fail_threshold"]))
+        for attrs in (level["ds"].attrs for level in kept_levels)
+        if "tilt_suspect_threshold" in attrs and "tilt_fail_threshold" in attrs
     }
-    if len(tilt) == 1:
-        suspect, fail = tilt.pop()
+    if len(limits) == 1:
+        suspect, fail = limits.pop()
         ds_out.attrs["tilt_suspect_threshold"] = suspect
         ds_out.attrs["tilt_fail_threshold"] = fail
-    elif tilt:
+    elif limits:
         log.warning(
-            f"  {mooring_name}: instruments differ in tilt QC limits {sorted(tilt)}; "
+            f"  {mooring_name}: instruments differ in tilt QC limits {sorted(limits)}; "
             "none recorded in the stack"
         )
+
+
+def _add_omission_notes(
+    ds_out: xr.Dataset, excluded: list[str], slow: list[str], omitted: list[str]
+) -> None:
+    """Record the excluded, slow and omitted instruments, so the pages and the grid name them."""
     if excluded:
         ds_out.attrs["instruments_excluded"] = "; ".join(excluded)
     if slow:
@@ -1284,7 +1565,6 @@ def stack(  # noqa: C901
             f"(recorded in instruments_omitted):\n"
             + "\n".join(f"    - {line}" for line in omitted)
         )
-    return as_stored(ds_out)
 
 
 def mooring_attrs(
