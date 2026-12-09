@@ -75,6 +75,10 @@ the code (analytic case, invariant, a ``gsw`` cross-check).
   with a table. A function over the limit carries ``# noqa: C901`` until it is
   split; when you change its logic, bring it under and remove the ``noqa``. A
   mechanical rename (an identifier, keyword or import) is not a change to its logic.
+- No function defined inside a function: a helper is a module-level private
+  function that takes its inputs as arguments, so it captures nothing from an
+  enclosing scope. The one exception is a decorator's wrapper. A one-expression
+  ``lambda`` is fine; a callback that needs state uses ``functools.partial``.
 
 
 2. Layers and what each owns
@@ -327,8 +331,10 @@ and one caption counts entries from it.
   output, whether they are run from the CLI or from Python.
 - ``warnings.warn`` only with ``DeprecationWarning``, for deprecated names.
 
-Message style: what (instrument and serial), what is wrong, what to do; lazy
-``%`` arguments in log calls.
+Message style: what (instrument and serial), what is wrong, what to do. Log
+calls use f-strings (ruff ``G004`` is off); a call with ``%`` arguments changes to
+an f-string when its function is touched. An f-string is formatted even when its
+level is off, so a message names a count or a shape, never a whole array.
 
 .. code-block:: python
 
@@ -981,9 +987,51 @@ The rest:
   words are not abbreviated (``instrument_type``, ``latitude``), and the ``plot_ts_*``
   panels keep matplotlib's ``data=``.
 - **Local variables**: a loop index is ``ii``, ``jj``, ``kk``, ``nn``, ``mm`` (doubled, so it
-  is searchable where a single letter is not). ``ds`` is a Dataset. Any other short name is for a
-  short scope only: in a long function spell it out (a persistent ``r`` for a bin range reads as
-  ``bin_range``). A lone ``l``, ``O`` or ``I`` is a ``ruff`` E741 error.
+  is searchable where a single letter is not). Any other short name is for a short scope only:
+  in a long function spell it out (a persistent ``r`` for a bin range reads as ``bin_range``).
+  A lone ``l``, ``O`` or ``I`` is a ``ruff`` E741 error. Within that:
+
+  - **Whole words**, except this list: ``ds`` (a Dataset; ``ds_<role>`` for one of several,
+    ``ds_parent``), ``da`` (a DataArray), ``qc``, ``adcp``, ``ctd``, ``hab``, ``dt`` (with its
+    unit, ``dt_seconds``), ``n_`` for a count, and in figure code ``fig``, ``ax``, ``axes``, ``cax``, with ``x`` and ``y``
+    only as plot coordinates. A GridSpec is ``gridspec``, a colorbar ``cbar``. A position is
+    ``index`` (``bin_index``), never ``idx``; ``latitude`` and ``longitude``, never ``lat``,
+    ``lon``.
+  - **Symbols**: only TEOS-10's ``SA`` (absolute salinity) and ``CT`` (conservative
+    temperature), as ``gsw`` names them; they have no variable of their own. Everything else
+    takes our variable's name: ``salinity`` (practical salinity; say so where ``SA`` is near),
+    ``pressure``, ``temperature``, ``dissolved_oxygen``, ``n2``. ``SA`` is never written to an
+    output file. A format's own names (``PSAL``, ``DOXY``, ``TEMP``, RODB columns) appear only in
+    the code that reads or writes that format.
+  - **No type suffix** (``_arr``, ``_vals``, ``_list``, ``lst``): ``bin_ranges``, not
+    ``range_vals``.
+  - **Counts** are ``n_<plural>`` of the thing counted: ``n_levels``, ``n_times``.
+  - **Units**: a local holding one number with a unit carries the unit suffix
+    (``line_length_m``, ``interval_seconds``); a data array does not (its unit is its
+    ``units``). A local holding a pressure, a depth or a ``hab`` takes none (dbar, m, m);
+    a distance between them does (``MIN_TILT_HAB_SEPARATION_M``). Keys, flags and stored
+    attributes follow "Units in names" below.
+  - **Booleans**: one value is ``is_<state>`` or ``has_<thing>``; an array of them is
+    ``<what>_mask``.
+  - **Paths**: ``<what>_path`` or ``<what>_dir`` (``yaml_path``, ``out_dir``), never a bare
+    ``path``, ``f`` or ``fn``. No local takes the name of a function in scope
+    (``stage_path = stage_path(...)``).
+  - **No leading underscore**: an underscore marks a private module name, not a local. The one
+    exception is a value that must be named but is not used (an unpacked element,
+    ``for _label, jj in groups``); a value computed and never used is dead code.
+  - **Dict keys** of a working dict follow the same rules: whole words, no leading underscore.
+  - **One name per thing** across a module, and the vocabulary's word (section 4): a stack row
+    is a ``level``, a YAML instrument an ``entry``, a variable's name ``var_name``, an
+    instrument type ``instrument_type``.
+  - **Comprehensions**: one letter is fine inside a single comprehension expression
+    (``[v for v in names if v]``), however ``ruff format`` wraps it.
+  - **Constants**: a fixed value inside a function moves to the top of its module, in
+    ``UPPER_SNAKE`` with its unit suffix (``MIN_TILT_HAB_SEPARATION_M``); a value a user might
+    want to change goes to ``config/parameters.py`` and is read there as ``params.X``.
+
+  These apply to ``oceanarray/``, not to ``tests/``, ``reports/_vendored/`` (shared with the
+  sibling packages) or ``legacy/``. They are applied to the functions a branch already
+  changes, never as a sweep. A public argument changes only through a deprecation (section 3.11).
 - **Plain values over classes.** A function returns plain values, a tuple, a dict
   or an xarray object. A class is only for data that comes with its own methods
   (``Paths``) or for an exception. A function that returns three or more named
@@ -1086,6 +1134,10 @@ add an element; ``plot_deployment_boundaries`` makes a figure and becomes
 **Comments and docstrings make no references to tools**, local notes, plan or
 handoff files, or machine paths: they describe the code. No filler adjectives.
 Never "slot" for a depth in user-facing text.
+
+**Banner comments** (``# --- ADCP levels ---``) separate groups of functions in a module.
+Inside a function a banner marks a step that should be its own function, named as the banner
+reads; a function has none.
 
 **CHANGELOG**: one ``CHANGELOG.md``, edited in each pull request: one line per
 user-visible change, under 200 characters, with the PR number; a short why only
@@ -1285,7 +1337,9 @@ that makes the change.
      - naming review
    * - ``stack()`` as one very long function
      - Short functions
-     - A ``pipeline/stackers/`` subpackage, as ``pipeline/gridders/``
+     - Named steps in ``pipeline/stack.py``; a ``pipeline/stack/`` package with private step
+       modules if the module stays long (not ``stackers/``: a plural names a set of
+       alternatives, and there is one way to stack)
      - after 0.7.0
    * - Private helpers imported across subpackages
      - Private means module-internal
