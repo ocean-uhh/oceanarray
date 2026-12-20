@@ -19,7 +19,8 @@ from ..config import labels
 from ..config import parameters as params
 from . import colorbars, helpers, ts
 from .helpers import VELOCITY_CMAP, deployment_line, legend_below
-from .primitives import date_axis, pcolormesh_panel
+from .primitives import date_axis, plot_title, pressure_axis
+from .section_panels import plot_section
 from .timeseries import _label_line_ends, _mark_deployments
 
 if TYPE_CHECKING:
@@ -147,7 +148,7 @@ def _pressure_crop(
 
 
 def _panel_scale(panel: dict, data: np.ndarray) -> tuple:
-    """Return ``(vmin, vmax, extend)`` of a section panel: its ±limit and the ends its data pass.
+    """Return ``(bounds, extend)`` of a section panel: its colour steps and the ends its data pass.
 
     Every panel shows arrows where its data pass its limits: a ``limit`` panel at
     ±limit, any other at the colorbar's default percentiles.
@@ -156,7 +157,7 @@ def _panel_scale(panel: dict, data: np.ndarray) -> tuple:
     vmin, vmax = (-limit, limit) if limit is not None else (None, None)
     bounds, _ = colorbars.colorbar_norm(data, vmin=vmin, vmax=vmax)
     _, extend = colorbars.cut_norm(bounds, data)
-    return vmin, vmax, extend
+    return bounds, extend
 
 
 def draw_site_sections(
@@ -239,28 +240,28 @@ def draw_site_sections(
         layout="constrained",
     )
     axes = list(axes[:, 0])
-    edges = (time_edges, p_edges)
     for i, (ax, panel) in enumerate(zip(axes, panels, strict=True)):
         data = np.asarray(panel["data"]).T
-        vmin, vmax, extend = _panel_scale(panel, data)
+        bounds, extend = _panel_scale(panel, data)
         # The deployment names sit above the top panel: lift its title over them.
         lift = {"axes.titlepad": 16} if i == 0 and deployments else {}
         with plt.rc_context(lift):
-            pcolormesh_panel(
-                fig,
+            _, cb = plot_section(
                 ax,
+                time_edges,
+                p_edges,
                 data,
-                time,
-                pressure,
-                title=panel["title"],
-                units=panel.get("units", ""),
                 cmap=panel["cmap"],
-                vmin=vmin,
-                vmax=vmax,
-                date_fmt=False,
-                edges=edges,
+                bounds=bounds,
                 extend=extend,
+                shading="flat",
             )
+            colorbars.label_colorbar(
+                cb, units=panel.get("units", ""), title=panel["title"]
+            )
+            pressure_axis(ax)
+            ax.grid(False, axis="y")
+            plot_title(ax, panel["title"])
         if panel.get("isopycnals") and isopycnals:
             ends: dict[str, float] = {}
             for field, levels, name in isopycnals:

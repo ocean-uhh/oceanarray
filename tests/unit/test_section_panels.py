@@ -76,3 +76,28 @@ def test_leaves_the_axis_title_and_label_to_the_caller():
         assert ax.get_ylabel() == ""
     finally:
         plt.close(fig)
+
+
+def test_renders_an_all_nan_field_without_crashing():
+    """An all-NaN field draws (every cell masked) rather than raising."""
+    fig, ax = plt.subplots()
+    try:
+        pc, _ = plot_section(
+            ax, _X, _Y, np.full_like(_Z, np.nan), cmap="viridis", bounds=_BOUNDS
+        )
+        assert pc in ax.collections
+    finally:
+        plt.close(fig)
+
+
+def test_returns_no_colorbar_when_asked_for_mesh_only():
+    """``colorbar=False`` draws the mesh and returns ``(pc, None)`` for a shared bar."""
+    fig, ax = plt.subplots()
+    try:
+        pc, cb = plot_section(
+            ax, _X, _Y, _Z, cmap="viridis", bounds=_BOUNDS, colorbar=False
+        )
+        assert pc in ax.collections
+        assert cb is None
+    finally:
+        plt.close(fig)

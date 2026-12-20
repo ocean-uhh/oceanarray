@@ -336,7 +336,6 @@ RENAMED: dict[str, str] = {
     "oceanarray.pipeline.gridders.filters.filter_sigma_tukey(data=)": (
         "the values= keyword"
     ),
-    "oceanarray.plotters.primitives.pcolormesh_panel(data=)": "the values= keyword",
     "oceanarray.report(sig_level=)": "the sigma_levels= keyword",
     "oceanarray.report(instruments=)": 'pages=["instruments"]',
     "oceanarray.report(stack=)": 'pages=["stack"]',

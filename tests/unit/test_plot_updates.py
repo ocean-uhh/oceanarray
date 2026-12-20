@@ -17,7 +17,6 @@ import xarray as xr
 from oceanarray.analysis import site
 from oceanarray.pipeline.concat import cell_deployment, concat
 from oceanarray.plotters import current, helpers, ts
-from oceanarray.plotters.primitives import pcolormesh_panel
 from oceanarray.plotters.timeseries import _mark_deployments
 
 _FIX = Path(__file__).parent.parent / "fixtures" / "proc" / "flmb_overlap"
@@ -188,20 +187,6 @@ def test_bin_means_accumulate_in_float64(flmb_site):
     got = site._bin_means(values, bins.step_bin, len(bins.centers))
     want = site._bin_means(values.astype(np.float64), bins.step_bin, len(bins.centers))
     np.testing.assert_array_equal(got, want)
-
-
-def test_sections_have_no_horizontal_grid(flmb_site):
-    # Two days of the FLMB temperature section, levels at their median pressure.
-    fig, ax = plt.subplots()
-    temp = flmb_site["temperature"].values[:48]
-    pres = flmb_site["pressure"].values[:48]
-    cols = [j for j in range(temp.shape[1]) if np.isfinite(temp[:, j]).all()]
-    cols = sorted(cols, key=lambda j: float(np.nanmedian(pres[:, j])))
-    p = np.array([float(np.nanmedian(pres[:, j])) for j in cols])
-    t = flmb_site["time"].values[:48]
-    pcolormesh_panel(fig, ax, temp[:, cols].T, t, p, title="T")
-    assert not any(line.get_visible() for line in ax.yaxis.get_gridlines())
-    plt.close(fig)
 
 
 def test_each_deployment_change_gets_a_down_triangle(flmb_site):

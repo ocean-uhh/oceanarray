@@ -86,6 +86,34 @@ def unit_colorbar(
     return cb
 
 
+def label_colorbar(
+    cb: Any, *, units: str = "", cb_label: str | None = None, title: str | None = None
+) -> None:
+    """Label an already-drawn section colorbar: *units* above the bar, else a side label.
+
+    An explicit *cb_label* wins as a side label; failing that *units* sits above
+    the bar (the section convention, the panel title carries the variable name);
+    failing both, *title* is the side label.
+
+    Parameters
+    ----------
+    cb : matplotlib.colorbar.Colorbar
+        The colorbar to label.
+    units : str, optional
+        Unit above the bar when no *cb_label* is given.
+    cb_label : str or None, optional
+        Explicit side label (``""`` draws an empty one).
+    title : str or None, optional
+        Side-label fallback when neither *cb_label* nor *units* is given.
+    """
+    if cb_label is not None:
+        cb.set_label(cb_label)
+    elif units:
+        cb.ax.set_title(units, fontsize=report_tokens.ANNOT_FS)
+    elif title is not None:
+        cb.set_label(title)
+
+
 def colorbar_extend(values: Any, vmin: float | None, vmax: float | None) -> str:
     """Return the colorbar ends to mark: where finite *values* pass the limits.
 

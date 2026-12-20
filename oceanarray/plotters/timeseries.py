@@ -40,6 +40,7 @@ from ..config.unit_tables import unit_label
 from .colorbars import (
     colorbar_extend,
     colorbar_norm,
+    label_colorbar,
 )
 from .helpers import (
     DEPLOYMENT_BOUNDARY,
@@ -57,7 +58,6 @@ from .primitives import (
     date_offset_left,
     figure_title,
     instrument_marks,
-    pcolormesh_panel,
     plot_title,
     pressure_axis,
     pressure_extent,
@@ -218,23 +218,23 @@ def draw_grid_hydro(
         passed = var_bounds.get(key)
         vmin, vmax = passed if passed is not None else _percentile_limits(data)
         units = "" if var == "salinity" else labels.variable_unit_text(ds, var)
-        pcolormesh_panel(
-            fig,
+        bounds, _ = colorbar_norm(
+            data, vmin=vmin, vmax=vmax, n=11 if var == "oxygen_saturation_pct" else 20
+        )
+        _, cb = plot_section(
             ax,
-            data,
             time,
             pressure,
-            title=_HYDRO_TITLES.get(var) or labels.label_text(ds, var),
+            data,
             cmap=params.SECTION_CMAPS.get(var, "viridis"),
-            vmin=vmin,
-            vmax=vmax,
-            n=11 if var == "oxygen_saturation_pct" else 20,
-            units=units,
-            cb_label=None if units else "",
-            date_fmt=False,
-            cax=cax,
+            bounds=bounds,
             extend="both",
+            cax=cax,
         )
+        label_colorbar(cb, units=units, cb_label=None if units else "")
+        pressure_axis(ax)
+        ax.grid(False, axis="y")
+        plot_title(ax, _HYDRO_TITLES.get(var) or labels.label_text(ds, var))
         apply_section_scale(ax, extent, scale)
         instrument_marks(ax, _marks_for(instrument_pressures, var))
     for ax in axes[:-1]:
@@ -434,18 +434,14 @@ def draw_grid_sigma(
         data = da.transpose("pressure", "time").values
         units = labels.variable_unit_text(ds, sv)
         label = da.attrs.get("long_name", sv)
-        pcolormesh_panel(
-            fig,
-            ax,
-            data,
-            time,
-            pressure,
-            title=label,
-            cmap=params.DENSITY_COLORMAP,
-            units=units,
-            title_loc="left",
-            date_fmt=False,
+        bounds, _ = colorbar_norm(data)
+        _, cb = plot_section(
+            ax, time, pressure, data, cmap=params.DENSITY_COLORMAP, bounds=bounds
         )
+        label_colorbar(cb, units=units)
+        pressure_axis(ax)
+        ax.grid(False, axis="y")
+        plot_title(ax, label)
 
     date_axis(axes[-1, 0])
     return fig
@@ -516,21 +512,22 @@ def draw_grid_potential_density(
     h = scale.height_in(extent) if scale is not None else SECTION_AXES_IN
     fig, axes, caxes = section_layout(width_in, [h])
     vmin, vmax = _percentile_limits(data)
-    pcolormesh_panel(
-        fig,
+    bounds, _ = colorbar_norm(data.T, vmin=vmin, vmax=vmax)
+    _, cb = plot_section(
         axes[0],
-        data.T,
         ds["time"].values,
         pressure,
-        title=_SIGMA_TITLES[reference],
+        data.T,
         cmap=params.DENSITY_COLORMAP,
-        vmin=vmin,
-        vmax=vmax,
-        units=labels.variable_unit_text(ds, "potential_density"),
-        date_fmt=True,
-        cax=caxes[0],
+        bounds=bounds,
         extend="both",
+        cax=caxes[0],
     )
+    label_colorbar(cb, units=labels.variable_unit_text(ds, "potential_density"))
+    pressure_axis(axes[0])
+    axes[0].grid(False, axis="y")
+    date_axis(axes[0])
+    plot_title(axes[0], _SIGMA_TITLES[reference])
     apply_section_scale(axes[0], extent, scale)
     return fig
 
