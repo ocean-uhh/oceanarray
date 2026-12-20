@@ -7,6 +7,9 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ## [Unreleased]
 
+### Added
+- `plotters.section_panels.plot_section`, the shared mesh-and-colorbar core the grid section figures draw through; no figure changes (#NNN).
+
 ### Changed
 - Stack cat figures and the Grid cat sections show every record; the current roses and the Grid cat median profiles still leave out short ones.
 

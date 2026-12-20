@@ -31,6 +31,7 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 from ..config import labels
 from . import colorbars
 from .helpers import grid_despine
+from .section_panels import plot_section
 from .ticks import nice_locator, nice_ticks
 
 
@@ -154,28 +155,29 @@ def pcolormesh_panel(
         raise TypeError(
             "pcolormesh_panel() missing required argument: time, pressure or title"
         )
-    bounds, norm = colorbars.colorbar_norm(values, vmin=vmin, vmax=vmax, n=n)
-    if extend != "neither":
-        norm = mcolors.BoundaryNorm(bounds, ncolors=256, extend=extend)
+    bounds, _ = colorbars.colorbar_norm(values, vmin=vmin, vmax=vmax, n=n)
     if style == "contourf":
         pc = ax.contourf(
             time, pressure, values, levels=bounds, cmap=cmap, extend="both"
         )
+        ticks = nice_ticks(float(bounds[0]), float(bounds[-1]))
+        if cax is not None:
+            cb = fig.colorbar(pc, cax=cax, ticks=ticks, extend=extend)
+        else:
+            cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=ticks, extend=extend)
     else:
         x, y = edges if edges is not None else (time, pressure)
-        pc = ax.pcolormesh(
+        pc, cb = plot_section(
+            ax,
             x,
             y,
             values,
-            shading="flat" if edges is not None else "nearest",
             cmap=cmap,
-            norm=norm,
+            bounds=bounds,
+            extend=extend,
+            cax=cax,
+            shading="flat" if edges is not None else "nearest",
         )
-    ticks = nice_ticks(float(bounds[0]), float(bounds[-1]))
-    if cax is not None:
-        cb = fig.colorbar(pc, cax=cax, ticks=ticks, extend=extend)
-    else:
-        cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=ticks, extend=extend)
     if cb_label is not None:
         # Explicit full label requested — keep it as a side label.
         cb.set_label(cb_label)

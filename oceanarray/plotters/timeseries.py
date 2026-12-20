@@ -38,8 +38,8 @@ from ..config import labels
 from ..config import parameters as params
 from ..config.unit_tables import unit_label
 from .colorbars import (
+    colorbar_extend,
     colorbar_norm,
-    cut_norm,
 )
 from .helpers import (
     DEPLOYMENT_BOUNDARY,
@@ -64,6 +64,7 @@ from .primitives import (
     section_layout,
     section_scale,
 )
+from .section_panels import plot_section
 from .ticks import direction_ticks, nice_ticks
 
 log = logging.getLogger(__name__)
@@ -321,8 +322,8 @@ def draw_grid_velocity_stacked(  # noqa: C901
         scale = hydro_scale(ds) or section_scale(pressure, list(fields.values()))
     pooled = np.concatenate([fields[v].ravel() for v in components])
     vmax = symmetric_limit(pooled)
-    bounds, norm, cmap, _ = _velocity_panel_style("east_velocity", np.array([]), vmax)
-    norm, extend = cut_norm(bounds, pooled)
+    bounds, _, cmap, _ = _velocity_panel_style("east_velocity", np.array([]), vmax)
+    extend = colorbar_extend(pooled, float(bounds[0]), float(bounds[-1]))
 
     panels = list(fields)
     h = scale.height_in(extent)
@@ -339,24 +340,41 @@ def draw_grid_velocity_stacked(  # noqa: C901
     for i, (ax, var) in enumerate(zip(axes, panels, strict=True)):
         data = fields[var].T
         if i < n_comp:
-            pc = ax.pcolormesh(
-                time, pressure, data, shading="nearest", cmap=cmap, norm=norm
+            pc, _ = plot_section(
+                ax,
+                time,
+                pressure,
+                data,
+                cmap=cmap,
+                bounds=bounds,
+                extend=extend,
+                colorbar=False,
             )
-        else:
+        elif var == "current_speed":
             finite = data[np.isfinite(data)]
-            b_own, n_own, c_own, label = _velocity_panel_style(var, finite, vmax)
-            own_extend = "neither"
-            if var == "current_speed":
-                n_own, own_extend = cut_norm(b_own, finite)
+            b_own, _, c_own, label = _velocity_panel_style(var, finite, vmax)
+            own_extend = colorbar_extend(finite, float(b_own[0]), float(b_own[-1]))
+            _, cb = plot_section(
+                ax,
+                time,
+                pressure,
+                data,
+                cmap=c_own,
+                bounds=b_own,
+                extend=own_extend,
+                cax=caxes[i],
+            )
+            cb.ax.set_title(label, fontsize=report_tokens.ANNOT_FS)
+        else:  # current_direction: cyclic 20-colour map, own ticks — not plot_section
+            b_own, n_own, c_own, label = _velocity_panel_style(
+                var, data[np.isfinite(data)], vmax
+            )
             own = ax.pcolormesh(
                 time, pressure, data, shading="nearest", cmap=c_own, norm=n_own
             )
-            ticks = (
-                direction_ticks()
-                if var == "current_direction"
-                else nice_ticks(float(b_own[0]), float(b_own[-1]))
+            cb = fig.colorbar(
+                own, cax=caxes[i], extend="neither", ticks=direction_ticks()
             )
-            cb = fig.colorbar(own, cax=caxes[i], extend=own_extend, ticks=ticks)
             cb.ax.set_title(label, fontsize=report_tokens.ANNOT_FS)
         pressure_axis(ax)
         ax.grid(False, axis="y")
@@ -593,15 +611,9 @@ def draw_grid_n2(
         _hi = float(np.nanpercentile(_logpos, 99))
     else:
         _lo, _hi = -12.0, 0.0
-    bounds, norm = colorbar_norm(vmin=_lo, vmax=_hi)
-    pc = ax.pcolormesh(
-        time_vals, p_mid_1d, N2_log, shading="nearest", cmap="plasma_r", norm=norm
-    )
-    cb = fig.colorbar(
-        pc,
-        ax=ax,
-        pad=0.02,
-        ticks=nice_ticks(float(bounds[0]), float(bounds[-1])),
+    bounds, _ = colorbar_norm(vmin=_lo, vmax=_hi)
+    _, cb = plot_section(
+        ax, time_vals, p_mid_1d, N2_log, cmap="plasma_r", bounds=bounds
     )
     cb.ax.set_title(f"log({unit_label('s-2')})", fontsize=report_tokens.ANNOT_FS)
     pressure_axis(ax)
