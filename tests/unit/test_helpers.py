@@ -29,20 +29,20 @@ def _ds(varname: str, values, times, qc=None) -> xr.Dataset:
 
 
 # ---------------------------------------------------------------------------
-# _sample_interval_s
+# _sample_interval_seconds
 # ---------------------------------------------------------------------------
 
 
 def test_detect_interval_s_median():
     """Median spacing in seconds; irregular gaps take the median."""
-    assert H._sample_interval_s(_dt([0.0, 60.0, 120.0, 180.0])) == 60.0
+    assert H._sample_interval_seconds(_dt([0.0, 60.0, 120.0, 180.0])) == 60.0
     # gaps 10, 10, 100 -> median 10
-    assert H._sample_interval_s(_dt([0.0, 10.0, 20.0, 120.0])) == 10.0
+    assert H._sample_interval_seconds(_dt([0.0, 10.0, 20.0, 120.0])) == 10.0
 
 
 def test_detect_interval_s_nan_when_too_few():
     """Fewer than 2 samples have no interval: NaN, not an assumed value."""
-    assert np.isnan(H._sample_interval_s(_dt([5.0])))
+    assert np.isnan(H._sample_interval_seconds(_dt([5.0])))
 
 
 # ---------------------------------------------------------------------------
