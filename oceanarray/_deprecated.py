@@ -336,6 +336,7 @@ RENAMED: dict[str, str] = {
     "oceanarray.pipeline.gridders.filters.filter_sigma_tukey(data=)": (
         "the values= keyword"
     ),
+    "oceanarray.plotters.primitives.pcolormesh_panel(data=)": "the values= keyword",
     "oceanarray.report(sig_level=)": "the sigma_levels= keyword",
     "oceanarray.report(instruments=)": 'pages=["instruments"]',
     "oceanarray.report(stack=)": 'pages=["stack"]',
@@ -399,7 +400,12 @@ RENAMED: dict[str, str] = {
 }
 
 #: Old dotted name -> what to use instead, for names deprecated during 0.8.
-RENAMED_NEXT: dict[str, str] = {}
+RENAMED_NEXT: dict[str, str] = {
+    "oceanarray.plotters.primitives.pcolormesh_panel": (
+        "oceanarray.plotters.section_panels.plot_section with "
+        "oceanarray.plotters.colorbars.label_colorbar"
+    ),
+}
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 _T = TypeVar("_T")

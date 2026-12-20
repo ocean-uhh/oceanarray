@@ -34,6 +34,10 @@ def plot_section(
 ) -> tuple[Any, Any]:
     """Draw *z* as a discrete-colour mesh on *ax* with its colorbar; return ``(pc, cb)``.
 
+    The norm always has 256 colours, so this is not for a cyclic or few-colour map
+    (a direction panel's resampled ``twilight`` needs ``ncolors = len(bounds) - 1``);
+    draw those with a hand-made mesh.
+
     Parameters
     ----------
     ax : matplotlib.axes.Axes

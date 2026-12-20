@@ -161,7 +161,7 @@ def _panel_scale(panel: dict, data: np.ndarray) -> tuple:
     limit = panel.get("limit")
     vmin, vmax = (-limit, limit) if limit is not None else (None, None)
     bounds, _ = colorbars.colorbar_norm(data, vmin=vmin, vmax=vmax)
-    _, extend = colorbars.cut_norm(bounds, data)
+    extend = colorbars.colorbar_extend(data, float(bounds[0]), float(bounds[-1]))
     return bounds, extend
 
 

@@ -13,6 +13,9 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 ### Changed
 - Stack cat figures and the Grid cat sections show every record; the current roses and the Grid cat median profiles still leave out short ones.
 
+### Deprecated
+- `plotters.primitives.pcolormesh_panel` (draw through `plotters.section_panels.plot_section` with `plotters.colorbars.label_colorbar`); removed in 0.9.0 (#203).
+
 ### Fixed
 - Every report page carries the generated-by footer, including the array pages (#NNN).
 
