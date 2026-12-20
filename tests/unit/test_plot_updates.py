@@ -17,7 +17,7 @@ import xarray as xr
 from oceanarray.analysis import site
 from oceanarray.pipeline.concat import cell_deployment, concat
 from oceanarray.plotters import current, helpers, ts
-from oceanarray.plotters.timeseries import _mark_deployments
+from oceanarray.plotters.primitives import draw_deployments
 
 _FIX = Path(__file__).parent.parent / "fixtures" / "proc" / "flmb_overlap"
 
@@ -197,7 +197,7 @@ def test_each_deployment_change_gets_a_down_triangle(flmb_site):
     for k, name in enumerate(flmb_site["deployment_name"].values):
         rows = np.flatnonzero(index == k)
         spans.append((time[rows[0]], time[rows[-1]], str(name)))
-    _mark_deployments(list(axes), spans)
+    draw_deployments(list(axes), spans)
     triangles = [ln for ln in axes[0].lines if ln.get_marker() == "v"]
     assert len(triangles) == len(spans) - 1
     plt.close(fig)

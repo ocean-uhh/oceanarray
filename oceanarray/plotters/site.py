@@ -19,9 +19,14 @@ from ..config import labels
 from ..config import parameters as params
 from . import colorbars, helpers, ts
 from .helpers import VELOCITY_CMAP, deployment_line, legend_below
-from .primitives import date_axis, plot_title, pressure_axis
+from .primitives import (
+    date_axis,
+    draw_deployments,
+    label_line_ends,
+    plot_title,
+    pressure_axis,
+)
 from .section_panels import plot_section
-from .timeseries import _label_line_ends, _mark_deployments
 
 if TYPE_CHECKING:
     import matplotlib.pyplot as plt
@@ -267,7 +272,7 @@ def draw_site_sections(
             for field, levels, name in isopycnals:
                 _contour_by_deployment(ax, time, pressure, field, levels, owner)
                 ends |= _isopycnal_ends(pressure, field, levels, name)
-            _label_line_ends(ax, ends, dict.fromkeys(ends, "k"))
+            label_line_ends(ax, ends, dict.fromkeys(ends, "k"))
         if panel.get("instruments") is not None:
             ax.plot(
                 time,
@@ -288,7 +293,7 @@ def draw_site_sections(
         )
         fig.get_layout_engine().set(h_pad=0.1)
     if deployments:
-        _mark_deployments(axes, list(deployments))
+        draw_deployments(axes, list(deployments))
     date_axis(axes[-1])
     return fig
 

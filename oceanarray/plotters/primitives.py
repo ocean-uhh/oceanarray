@@ -14,7 +14,7 @@ plot_polar_histogram, plot_timeseries.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,7 +30,7 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 
 from ..config import labels
 from . import colorbars
-from .helpers import grid_despine
+from .helpers import DEPLOYMENT_BOUNDARY, grid_despine
 from .ticks import nice_locator, nice_ticks
 
 
@@ -757,6 +757,114 @@ def instrument_marks(ax: Any, pressures: Sequence[float], color: str = "0.15") -
         clip_on=False,
         zorder=6,
     )
+
+
+def draw_deployments(
+    axes: list, deployments: list[tuple[np.datetime64, np.datetime64, str]]
+) -> None:
+    """Shade the gaps between deployments, line each boundary, name each on top.
+
+    A ▼ sits just above the top axes at each boundary, on the strip carrying the
+    deployment names; the names and ▼ stay out of the layout, so a name centred
+    beyond a cropped time axis cannot collapse it.
+
+    Parameters
+    ----------
+    axes : list of matplotlib.axes.Axes
+        The stacked panels sharing the time axis; the top one carries the names.
+    deployments : list of (numpy.datetime64, numpy.datetime64, str)
+        ``(start, end, name)`` per deployment, in any order.
+    """
+    import matplotlib.dates as mdates
+    import matplotlib.transforms as mtransforms
+
+    spans = sorted(deployments, key=lambda d: d[0])
+    for ax in axes:
+        for (_s0, e0, _n0), (s1, _e1, _n1) in zip(spans, spans[1:], strict=False):
+            if s1 > e0:
+                ax.axvspan(e0, s1, color="0.85", alpha=0.7, lw=0, zorder=0)
+            ax.axvline(s1, **DEPLOYMENT_BOUNDARY, zorder=1)
+    top = axes[0]
+    trans = mtransforms.blended_transform_factory(top.transData, top.transAxes)
+    # The triangle's tip touches the top of the axes: its center sits half a
+    # marker above.
+    above = mtransforms.offset_copy(trans, fig=top.figure, y=2.5, units="points")
+    for start, _end, _label in spans[1:]:
+        top.plot(
+            mdates.date2num(start),
+            1.0,
+            marker="v",
+            ms=5,
+            color=DEPLOYMENT_BOUNDARY["color"],
+            transform=above,
+            clip_on=False,
+            zorder=5,
+        )[0].set_in_layout(False)
+    for start, end, label in spans:
+        mid = mdates.date2num(start + (end - start) / 2)
+        top.text(
+            mid,
+            1.02,
+            label,
+            transform=trans,
+            ha="center",
+            va="bottom",
+            fontsize="small",
+            in_layout=False,
+        )
+
+
+def label_line_ends(
+    ax: plt.Axes, ends: Mapping[str, float], colors: Mapping[str, object]
+) -> None:
+    """Write each label just right of the axes at its line's last value, spread apart.
+
+    Labels closer than about one line of text are pushed apart vertically, in
+    order, so none overlaps another; each keeps its line's colour.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        The panel whose right edge the labels sit against.
+    ends : Mapping of str to float
+        Each label's data y-value (its line's last value).
+    colors : Mapping of str to object
+        Each label's colour, keyed as *ends*.
+    """
+    fig = ax.figure
+    fig.canvas.draw()
+    to_px = ax.transData.transform
+    height = ax.bbox.height
+    gap = 9.0 * fig.dpi / 72.0  # one small label's height, in pixels
+    ys = sorted(
+        (
+            (ax.transAxes.inverted().transform(to_px((0, v)))[1], s)
+            for s, v in ends.items()
+        ),
+        key=lambda p: p[0],
+    )
+    placed: list[tuple[float, str]] = []
+    for frac, serial in ys:
+        y = min(max(frac, 0.0), 1.0) * height
+        if placed and y - placed[-1][0] < gap:
+            y = placed[-1][0] + gap
+        placed.append((y, serial))
+    overflow = placed[-1][0] - height if placed else 0.0
+    if overflow > 0:  # shift down, keeping the spacing, so the top label stays in
+        placed = [(y - overflow, s) for y, s in placed]
+    for y, serial in placed:
+        ax.annotate(
+            serial,
+            xy=(1.0, y / height),
+            xycoords="axes fraction",
+            xytext=(3, 0),
+            textcoords="offset points",
+            va="center",
+            ha="left",
+            fontsize="small",
+            color=colors[serial],
+            annotation_clip=False,
+        )
 
 
 def _colorbar_norm(
