@@ -31,6 +31,7 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 from ..config import labels
 from . import colorbars
 from .helpers import DEPLOYMENT_BOUNDARY, grid_despine
+from .section_panels import plot_section
 from .ticks import nice_locator, nice_ticks
 
 
@@ -56,6 +57,120 @@ def plot_title(ax: Any, text: str, *, loc: str = "left", **kwargs: Any) -> Any:
     matplotlib.text.Text
     """
     return ax.set_title(text, loc=loc, **kwargs)
+
+
+def pcolormesh_panel(
+    fig: Any,
+    ax: Any,
+    values: np.ndarray | None = None,
+    time: np.ndarray | None = None,
+    pressure: np.ndarray | None = None,
+    title: str | None = None,
+    units: str = "",
+    cmap: str = "RdYlBu_r",
+    style: str = "pcolormesh",
+    vmin: float | None = None,
+    vmax: float | None = None,
+    n: int = 20,
+    cb_label: str | None = None,
+    title_loc: str = "left",
+    date_fmt: bool = True,
+    edges: tuple[np.ndarray, np.ndarray] | None = None,
+    cax: Any = None,
+    extend: str = "neither",
+    *,
+    data: np.ndarray | None = None,
+) -> Any:
+    """Draw one (pressure × time) field on *ax* with a discrete colorbar and inverted pressure axis.
+
+    .. deprecated:: 0.8.0
+        Removed in 0.9.0. Draw through
+        :func:`~oceanarray.plotters.section_panels.plot_section` and label with
+        :func:`~oceanarray.plotters.colorbars.label_colorbar`, the figure function
+        owning the pressure axis and title.
+
+    Parameters
+    ----------
+    fig, ax : matplotlib.figure.Figure, matplotlib.axes.Axes
+        Target figure and axes.
+    values : numpy.ndarray
+        Field on ``(pressure, time)``.
+    time, pressure : numpy.ndarray
+        Time and pressure (dbar) coordinates.
+    title : str
+        Panel title.
+    units : str, optional
+        Unit above the colorbar when no *cb_label* is given.
+    cmap : str, optional
+        Colormap name.
+    style : {"pcolormesh", "contourf"}, optional
+        Drawing style.
+    vmin, vmax : float, optional
+        Colour limits; default percentiles of *values*.
+    n : int, optional
+        Target number of colorbar levels.
+    cb_label : str, optional
+        Explicit colorbar side label.
+    title_loc : str, optional
+        Title alignment.
+    date_fmt : bool, optional
+        Apply :func:`date_axis` (False for all but the last stacked panel).
+    edges : tuple of numpy.ndarray, optional
+        ``(time edges, pressure edges)``, one longer than the coordinates
+        (pcolormesh only).
+    cax : matplotlib.axes.Axes, optional
+        Pre-placed colorbar axes; default beside *ax*.
+    extend : {"neither", "both", "min", "max"}, optional
+        Colorbar ends for values beyond the limits.
+    data : numpy.ndarray, optional
+        Deprecated name of *values*; removed in 0.8.0.
+
+    Returns
+    -------
+    matplotlib.collections.Collection
+        The pcolormesh / contourf artist.
+    """
+    _deprecated.warn("oceanarray.plotters.primitives.pcolormesh_panel")
+    values = _deprecated.resolve_keyword(
+        "oceanarray.plotters.primitives.pcolormesh_panel(data=)",
+        values,
+        data,
+        required="values",
+    )
+    if time is None or pressure is None or title is None:
+        raise TypeError(
+            "pcolormesh_panel() missing required argument: time, pressure or title"
+        )
+    bounds, _ = colorbars.colorbar_norm(values, vmin=vmin, vmax=vmax, n=n)
+    if style == "contourf":
+        pc = ax.contourf(
+            time, pressure, values, levels=bounds, cmap=cmap, extend="both"
+        )
+        ticks = nice_ticks(float(bounds[0]), float(bounds[-1]))
+        if cax is not None:
+            cb = fig.colorbar(pc, cax=cax, ticks=ticks, extend=extend)
+        else:
+            cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=ticks, extend=extend)
+    else:
+        x, y = edges if edges is not None else (time, pressure)
+        pc, cb = plot_section(
+            ax,
+            x,
+            y,
+            values,
+            cmap=cmap,
+            bounds=bounds,
+            extend=extend,
+            cax=cax,
+            shading="flat" if edges is not None else "nearest",
+        )
+    colorbars.label_colorbar(cb, units=units, cb_label=cb_label, title=title)
+    pressure_axis(ax)
+    ax.grid(False, axis="y")
+    if date_fmt:
+        date_axis(ax)
+    plot_title(ax, title, loc=title_loc)
+    return pc
 
 
 def figure_title(fig: Any, text: str, **kwargs: Any) -> Any:

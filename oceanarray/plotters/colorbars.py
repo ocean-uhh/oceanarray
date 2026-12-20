@@ -91,10 +91,6 @@ def label_colorbar(
 ) -> None:
     """Label an already-drawn section colorbar: *units* above the bar, else a side label.
 
-    An explicit *cb_label* wins as a side label; failing that *units* sits above
-    the bar (the section convention, the panel title carries the variable name);
-    failing both, *title* is the side label.
-
     Parameters
     ----------
     cb : matplotlib.colorbar.Colorbar
@@ -102,7 +98,7 @@ def label_colorbar(
     units : str, optional
         Unit above the bar when no *cb_label* is given.
     cb_label : str or None, optional
-        Explicit side label (``""`` draws an empty one).
+        Explicit side label, winning over *units* (``""`` draws an empty one).
     title : str or None, optional
         Side-label fallback when neither *cb_label* nor *units* is given.
     """

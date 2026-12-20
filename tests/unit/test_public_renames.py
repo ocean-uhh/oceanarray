@@ -124,6 +124,34 @@ def _roses(**kw) -> int:
     return n
 
 
+def _panel(**kw) -> np.ndarray:
+    values, pressure = _grid_temperature()
+    fig, ax = plt.subplots()
+    time = _grid()["time"].values
+    with (
+        warnings.catch_warnings()
+    ):  # the function itself is deprecated; test data= here
+        warnings.filterwarnings("ignore", message=".*removed in 0.9.0")
+        pc = primitives.pcolormesh_panel(
+            fig, ax, time=time, pressure=pressure, title="T", **kw
+        )
+    out = np.asarray(pc.get_array())
+    plt.close(fig)
+    return out
+
+
+def test_pcolormesh_panel_itself_is_deprecated():
+    """The whole helper warns it is removed in 0.9.0, and still draws."""
+    values, pressure = _grid_temperature()
+    fig, ax = plt.subplots()
+    with pytest.warns(DeprecationWarning, match="removed in 0.9.0"):
+        pc = primitives.pcolormesh_panel(
+            fig, ax, values, _grid()["time"].values, pressure, title="T"
+        )
+    assert pc is not None
+    plt.close(fig)
+
+
 def _stage1_pressure() -> np.ndarray:
     """The dune2 Aquadopp's stage-1 pressure: on deck, then at depth (two modes)."""
     return xr.load_dataset(AQUADOPP_STAGE1)["pressure"].values
@@ -188,6 +216,12 @@ _KEYWORDS = [
             data=_grid_temperature()[0], window_samples=25
         ),
         lambda: filters.filter_sigma_tukey(_grid_temperature()[0], 25),
+        np.testing.assert_array_equal,
+    ),
+    (
+        "oceanarray.plotters.primitives.pcolormesh_panel(data=)",
+        lambda: _panel(data=_grid_temperature()[0]),
+        lambda: _panel(values=_grid_temperature()[0]),
         np.testing.assert_array_equal,
     ),
     (
