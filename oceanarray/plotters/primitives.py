@@ -14,7 +14,7 @@ plot_polar_histogram, plot_timeseries.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,7 +30,7 @@ from oceanarray.reports._vendored import design_tokens as report_tokens
 
 from ..config import labels
 from . import colorbars
-from .helpers import grid_despine
+from .helpers import DEPLOYMENT_BOUNDARY, grid_despine
 from .ticks import nice_locator, nice_ticks
 
 
@@ -75,124 +75,6 @@ def figure_title(fig: Any, text: str, **kwargs: Any) -> Any:
     matplotlib.text.Text
     """
     return fig.suptitle(text, **kwargs)
-
-
-def pcolormesh_panel(
-    fig: Any,
-    ax: Any,
-    values: np.ndarray | None = None,
-    time: np.ndarray | None = None,
-    pressure: np.ndarray | None = None,
-    title: str | None = None,
-    units: str = "",
-    cmap: str = "RdYlBu_r",
-    style: str = "pcolormesh",
-    vmin: float | None = None,
-    vmax: float | None = None,
-    n: int = 20,
-    cb_label: str | None = None,
-    title_loc: str = "left",
-    date_fmt: bool = True,
-    edges: tuple[np.ndarray, np.ndarray] | None = None,
-    cax: Any = None,
-    extend: str = "neither",
-    *,
-    data: np.ndarray | None = None,
-) -> Any:
-    """Draw one (pressure × time) field on *ax* with a discrete colorbar and inverted pressure axis.
-
-    Parameters
-    ----------
-    fig, ax : matplotlib.figure.Figure, matplotlib.axes.Axes
-        Target figure and axes.
-    values : numpy.ndarray
-        Field on ``(pressure, time)``.
-    time : numpy.ndarray
-        Time coordinate.
-    pressure : numpy.ndarray
-        Pressure coordinate (dbar).
-    title : str
-        Panel title.
-    units : str, optional
-        Appended to the default colorbar label.
-    cmap : str, optional
-        Colormap name.
-    style : {"pcolormesh", "contourf"}, optional
-        Drawing style.
-    vmin, vmax : float, optional
-        Color limits; default percentiles of *values*.
-    n : int, optional
-        Target number of colorbar levels.
-    cb_label : str, optional
-        Colorbar label; default ``"{title} ({units})"``.
-    title_loc : str, optional
-        Title alignment.
-    date_fmt : bool, optional
-        Apply :func:`date_axis` (False for all but the last stacked panel).
-    edges : tuple of numpy.ndarray, optional
-        ``(time edges, pressure edges)``, one longer than the coordinates, for cells of
-        unequal size (pcolormesh only).
-    cax : matplotlib.axes.Axes, optional
-        Pre-placed colorbar axes (:func:`section_layout`); default taken from *ax*.
-    extend : {"neither", "both", "min", "max"}, optional
-        Colorbar ends for values beyond the limits.
-    data : numpy.ndarray, optional
-        Deprecated name of *values*; removed in 0.8.0.
-
-    Returns
-    -------
-    matplotlib.collections.Collection
-        The pcolormesh / contourf artist.
-    """
-    values = _deprecated.resolve_keyword(
-        "oceanarray.plotters.primitives.pcolormesh_panel(data=)",
-        values,
-        data,
-        required="values",
-    )
-    if time is None or pressure is None or title is None:
-        raise TypeError(
-            "pcolormesh_panel() missing required argument: time, pressure or title"
-        )
-    bounds, norm = colorbars.colorbar_norm(values, vmin=vmin, vmax=vmax, n=n)
-    if extend != "neither":
-        norm = mcolors.BoundaryNorm(bounds, ncolors=256, extend=extend)
-    if style == "contourf":
-        pc = ax.contourf(
-            time, pressure, values, levels=bounds, cmap=cmap, extend="both"
-        )
-    else:
-        x, y = edges if edges is not None else (time, pressure)
-        pc = ax.pcolormesh(
-            x,
-            y,
-            values,
-            shading="flat" if edges is not None else "nearest",
-            cmap=cmap,
-            norm=norm,
-        )
-    ticks = nice_ticks(float(bounds[0]), float(bounds[-1]))
-    if cax is not None:
-        cb = fig.colorbar(pc, cax=cax, ticks=ticks, extend=extend)
-    else:
-        cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=ticks, extend=extend)
-    if cb_label is not None:
-        # Explicit full label requested — keep it as a side label.
-        cb.set_label(cb_label)
-    elif units:
-        # Units-only, above the bar (saves width, reads cleanly); the panel title
-        # already carries the variable name.
-        cb.ax.set_title(units, fontsize=report_tokens.ANNOT_FS)
-    else:
-        cb.set_label(title)
-    pressure_axis(ax)
-    # Sections: no horizontal gridlines, which would read as instrument depths
-    # (instruments are drawn as their own lines); the vertical time grid stays.
-    ax.grid(False, axis="y")
-    if date_fmt:
-        date_axis(ax)
-    plot_title(ax, title, loc=title_loc)
-    return pc
 
 
 # ---------------------------------------------------------------------------
@@ -875,6 +757,114 @@ def instrument_marks(ax: Any, pressures: Sequence[float], color: str = "0.15") -
         clip_on=False,
         zorder=6,
     )
+
+
+def draw_deployments(
+    axes: list, deployments: list[tuple[np.datetime64, np.datetime64, str]]
+) -> None:
+    """Shade the gaps between deployments, line each boundary, name each on top.
+
+    A ▼ sits just above the top axes at each boundary, on the strip carrying the
+    deployment names; the names and ▼ stay out of the layout, so a name centred
+    beyond a cropped time axis cannot collapse it.
+
+    Parameters
+    ----------
+    axes : list of matplotlib.axes.Axes
+        The stacked panels sharing the time axis; the top one carries the names.
+    deployments : list of (numpy.datetime64, numpy.datetime64, str)
+        ``(start, end, name)`` per deployment, in any order.
+    """
+    import matplotlib.dates as mdates
+    import matplotlib.transforms as mtransforms
+
+    spans = sorted(deployments, key=lambda d: d[0])
+    for ax in axes:
+        for (_s0, e0, _n0), (s1, _e1, _n1) in zip(spans, spans[1:], strict=False):
+            if s1 > e0:
+                ax.axvspan(e0, s1, color="0.85", alpha=0.7, lw=0, zorder=0)
+            ax.axvline(s1, **DEPLOYMENT_BOUNDARY, zorder=1)
+    top = axes[0]
+    trans = mtransforms.blended_transform_factory(top.transData, top.transAxes)
+    # The triangle's tip touches the top of the axes: its center sits half a
+    # marker above.
+    above = mtransforms.offset_copy(trans, fig=top.figure, y=2.5, units="points")
+    for start, _end, _label in spans[1:]:
+        top.plot(
+            mdates.date2num(start),
+            1.0,
+            marker="v",
+            ms=5,
+            color=DEPLOYMENT_BOUNDARY["color"],
+            transform=above,
+            clip_on=False,
+            zorder=5,
+        )[0].set_in_layout(False)
+    for start, end, label in spans:
+        mid = mdates.date2num(start + (end - start) / 2)
+        top.text(
+            mid,
+            1.02,
+            label,
+            transform=trans,
+            ha="center",
+            va="bottom",
+            fontsize="small",
+            in_layout=False,
+        )
+
+
+def label_line_ends(
+    ax: plt.Axes, ends: Mapping[str, float], colors: Mapping[str, object]
+) -> None:
+    """Write each label just right of the axes at its line's last value, spread apart.
+
+    Labels closer than about one line of text are pushed apart vertically, in
+    order, so none overlaps another; each keeps its line's colour.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        The panel whose right edge the labels sit against.
+    ends : Mapping of str to float
+        Each label's data y-value (its line's last value).
+    colors : Mapping of str to object
+        Each label's colour, keyed as *ends*.
+    """
+    fig = ax.figure
+    fig.canvas.draw()
+    to_px = ax.transData.transform
+    height = ax.bbox.height
+    gap = 9.0 * fig.dpi / 72.0  # one small label's height, in pixels
+    ys = sorted(
+        (
+            (ax.transAxes.inverted().transform(to_px((0, v)))[1], s)
+            for s, v in ends.items()
+        ),
+        key=lambda p: p[0],
+    )
+    placed: list[tuple[float, str]] = []
+    for frac, serial in ys:
+        y = min(max(frac, 0.0), 1.0) * height
+        if placed and y - placed[-1][0] < gap:
+            y = placed[-1][0] + gap
+        placed.append((y, serial))
+    overflow = placed[-1][0] - height if placed else 0.0
+    if overflow > 0:  # shift down, keeping the spacing, so the top label stays in
+        placed = [(y - overflow, s) for y, s in placed]
+    for y, serial in placed:
+        ax.annotate(
+            serial,
+            xy=(1.0, y / height),
+            xycoords="axes fraction",
+            xytext=(3, 0),
+            textcoords="offset points",
+            va="center",
+            ha="left",
+            fontsize="small",
+            color=colors[serial],
+            annotation_clip=False,
+        )
 
 
 def _colorbar_norm(

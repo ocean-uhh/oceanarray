@@ -119,36 +119,6 @@ def test_inspect_vars_empty_dataset():
     assert len(styled.data) == 0
 
 
-def test_pcolormesh_panel_all_nan_slice():
-    """pcolormesh_panel renders an all-NaN field instead of crashing in log10(nan)."""
-    import matplotlib.pyplot as plt
-
-    from oceanarray.plotters.primitives import pcolormesh_panel
-
-    fig, ax = plt.subplots()
-    data = np.full((4, 6), np.nan)
-    pc = pcolormesh_panel(fig, ax, data, np.arange(6), np.arange(4), title="T")
-    assert pc is not None
-    plt.close(fig)
-
-
-def test_pcolormesh_panel_returns_mappable():
-    """pcolormesh_panel draws a (pressure × time) field and returns the mappable."""
-    import matplotlib.pyplot as plt
-
-    from oceanarray.plotters.primitives import pcolormesh_panel
-
-    time = np.arange("2023-01-01", "2023-01-11", dtype="datetime64[D]")
-    pressure = np.array([0.0, 50.0, 100.0, 150.0])
-    data = np.random.rand(pressure.size, time.size)  # shaped (pressure, time)
-
-    fig, ax = plt.subplots()
-    pc = pcolormesh_panel(fig, ax, data, time, pressure, title="Temp", units="°C")
-    assert pc is not None
-    assert ax.yaxis_inverted()  # pressure increases downward
-    plt.close(fig)
-
-
 def test_draw_trajectory_lc_array_length():
     """LineCollection colour array must have N-1 entries for N trajectory points."""
     import matplotlib.pyplot as plt

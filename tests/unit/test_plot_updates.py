@@ -17,8 +17,7 @@ import xarray as xr
 from oceanarray.analysis import site
 from oceanarray.pipeline.concat import cell_deployment, concat
 from oceanarray.plotters import current, helpers, ts
-from oceanarray.plotters.primitives import pcolormesh_panel
-from oceanarray.plotters.timeseries import _mark_deployments
+from oceanarray.plotters.primitives import draw_deployments
 
 _FIX = Path(__file__).parent.parent / "fixtures" / "proc" / "flmb_overlap"
 
@@ -190,20 +189,6 @@ def test_bin_means_accumulate_in_float64(flmb_site):
     np.testing.assert_array_equal(got, want)
 
 
-def test_sections_have_no_horizontal_grid(flmb_site):
-    # Two days of the FLMB temperature section, levels at their median pressure.
-    fig, ax = plt.subplots()
-    temp = flmb_site["temperature"].values[:48]
-    pres = flmb_site["pressure"].values[:48]
-    cols = [j for j in range(temp.shape[1]) if np.isfinite(temp[:, j]).all()]
-    cols = sorted(cols, key=lambda j: float(np.nanmedian(pres[:, j])))
-    p = np.array([float(np.nanmedian(pres[:, j])) for j in cols])
-    t = flmb_site["time"].values[:48]
-    pcolormesh_panel(fig, ax, temp[:, cols].T, t, p, title="T")
-    assert not any(line.get_visible() for line in ax.yaxis.get_gridlines())
-    plt.close(fig)
-
-
 def test_each_deployment_change_gets_a_down_triangle(flmb_site):
     fig, axes = plt.subplots(2, 1)
     time = flmb_site["time"].values
@@ -212,7 +197,7 @@ def test_each_deployment_change_gets_a_down_triangle(flmb_site):
     for k, name in enumerate(flmb_site["deployment_name"].values):
         rows = np.flatnonzero(index == k)
         spans.append((time[rows[0]], time[rows[-1]], str(name)))
-    _mark_deployments(list(axes), spans)
+    draw_deployments(list(axes), spans)
     triangles = [ln for ln in axes[0].lines if ln.get_marker() == "v"]
     assert len(triangles) == len(spans) - 1
     plt.close(fig)

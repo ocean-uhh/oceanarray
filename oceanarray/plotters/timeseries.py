@@ -38,11 +38,11 @@ from ..config import labels
 from ..config import parameters as params
 from ..config.unit_tables import unit_label
 from .colorbars import (
+    colorbar_extend,
     colorbar_norm,
-    cut_norm,
+    label_colorbar,
 )
 from .helpers import (
-    DEPLOYMENT_BOUNDARY,
     OKABE_ITO,
     as_dataset,
     grid_despine,
@@ -55,15 +55,17 @@ from .primitives import (
     apply_section_scale,
     date_axis,
     date_offset_left,
+    draw_deployments,
     figure_title,
     instrument_marks,
-    pcolormesh_panel,
+    label_line_ends,
     plot_title,
     pressure_axis,
     pressure_extent,
     section_layout,
     section_scale,
 )
+from .section_panels import plot_section
 from .ticks import direction_ticks, nice_ticks
 
 log = logging.getLogger(__name__)
@@ -217,23 +219,23 @@ def draw_grid_hydro(
         passed = var_bounds.get(key)
         vmin, vmax = passed if passed is not None else _percentile_limits(data)
         units = "" if var == "salinity" else labels.variable_unit_text(ds, var)
-        pcolormesh_panel(
-            fig,
+        bounds, _ = colorbar_norm(
+            data, vmin=vmin, vmax=vmax, n=11 if var == "oxygen_saturation_pct" else 20
+        )
+        _, cb = plot_section(
             ax,
-            data,
             time,
             pressure,
-            title=_HYDRO_TITLES.get(var) or labels.label_text(ds, var),
+            data,
             cmap=params.SECTION_CMAPS.get(var, "viridis"),
-            vmin=vmin,
-            vmax=vmax,
-            n=11 if var == "oxygen_saturation_pct" else 20,
-            units=units,
-            cb_label=None if units else "",
-            date_fmt=False,
-            cax=cax,
+            bounds=bounds,
             extend="both",
+            cax=cax,
         )
+        label_colorbar(cb, units=units, cb_label=None if units else "")
+        pressure_axis(ax)
+        ax.grid(False, axis="y")
+        plot_title(ax, _HYDRO_TITLES.get(var) or labels.label_text(ds, var))
         apply_section_scale(ax, extent, scale)
         instrument_marks(ax, _marks_for(instrument_pressures, var))
     for ax in axes[:-1]:
@@ -321,8 +323,8 @@ def draw_grid_velocity_stacked(  # noqa: C901
         scale = hydro_scale(ds) or section_scale(pressure, list(fields.values()))
     pooled = np.concatenate([fields[v].ravel() for v in components])
     vmax = symmetric_limit(pooled)
-    bounds, norm, cmap, _ = _velocity_panel_style("east_velocity", np.array([]), vmax)
-    norm, extend = cut_norm(bounds, pooled)
+    bounds, _, cmap, _ = _velocity_panel_style("east_velocity", np.array([]), vmax)
+    extend = colorbar_extend(pooled, float(bounds[0]), float(bounds[-1]))
 
     panels = list(fields)
     h = scale.height_in(extent)
@@ -339,24 +341,41 @@ def draw_grid_velocity_stacked(  # noqa: C901
     for i, (ax, var) in enumerate(zip(axes, panels, strict=True)):
         data = fields[var].T
         if i < n_comp:
-            pc = ax.pcolormesh(
-                time, pressure, data, shading="nearest", cmap=cmap, norm=norm
+            pc, _ = plot_section(
+                ax,
+                time,
+                pressure,
+                data,
+                cmap=cmap,
+                bounds=bounds,
+                extend=extend,
+                colorbar=False,
             )
-        else:
+        elif var == "current_speed":
             finite = data[np.isfinite(data)]
-            b_own, n_own, c_own, label = _velocity_panel_style(var, finite, vmax)
-            own_extend = "neither"
-            if var == "current_speed":
-                n_own, own_extend = cut_norm(b_own, finite)
+            b_own, _, c_own, label = _velocity_panel_style(var, finite, vmax)
+            own_extend = colorbar_extend(finite, float(b_own[0]), float(b_own[-1]))
+            _, cb = plot_section(
+                ax,
+                time,
+                pressure,
+                data,
+                cmap=c_own,
+                bounds=b_own,
+                extend=own_extend,
+                cax=caxes[i],
+            )
+            cb.ax.set_title(label, fontsize=report_tokens.ANNOT_FS)
+        else:  # current_direction: cyclic 20-colour map, own ticks — not plot_section
+            b_own, n_own, c_own, label = _velocity_panel_style(
+                var, data[np.isfinite(data)], vmax
+            )
             own = ax.pcolormesh(
                 time, pressure, data, shading="nearest", cmap=c_own, norm=n_own
             )
-            ticks = (
-                direction_ticks()
-                if var == "current_direction"
-                else nice_ticks(float(b_own[0]), float(b_own[-1]))
+            cb = fig.colorbar(
+                own, cax=caxes[i], extend="neither", ticks=direction_ticks()
             )
-            cb = fig.colorbar(own, cax=caxes[i], extend=own_extend, ticks=ticks)
             cb.ax.set_title(label, fontsize=report_tokens.ANNOT_FS)
         pressure_axis(ax)
         ax.grid(False, axis="y")
@@ -416,18 +435,14 @@ def draw_grid_sigma(
         data = da.transpose("pressure", "time").values
         units = labels.variable_unit_text(ds, sv)
         label = da.attrs.get("long_name", sv)
-        pcolormesh_panel(
-            fig,
-            ax,
-            data,
-            time,
-            pressure,
-            title=label,
-            cmap=params.DENSITY_COLORMAP,
-            units=units,
-            title_loc="left",
-            date_fmt=False,
+        bounds, _ = colorbar_norm(data)
+        _, cb = plot_section(
+            ax, time, pressure, data, cmap=params.DENSITY_COLORMAP, bounds=bounds
         )
+        label_colorbar(cb, units=units)
+        pressure_axis(ax)
+        ax.grid(False, axis="y")
+        plot_title(ax, label)
 
     date_axis(axes[-1, 0])
     return fig
@@ -498,21 +513,22 @@ def draw_grid_potential_density(
     h = scale.height_in(extent) if scale is not None else SECTION_AXES_IN
     fig, axes, caxes = section_layout(width_in, [h])
     vmin, vmax = _percentile_limits(data)
-    pcolormesh_panel(
-        fig,
+    bounds, _ = colorbar_norm(data.T, vmin=vmin, vmax=vmax)
+    _, cb = plot_section(
         axes[0],
-        data.T,
         ds["time"].values,
         pressure,
-        title=_SIGMA_TITLES[reference],
+        data.T,
         cmap=params.DENSITY_COLORMAP,
-        vmin=vmin,
-        vmax=vmax,
-        units=labels.variable_unit_text(ds, "potential_density"),
-        date_fmt=True,
-        cax=caxes[0],
+        bounds=bounds,
         extend="both",
+        cax=caxes[0],
     )
+    label_colorbar(cb, units=labels.variable_unit_text(ds, "potential_density"))
+    pressure_axis(axes[0])
+    axes[0].grid(False, axis="y")
+    date_axis(axes[0])
+    plot_title(axes[0], _SIGMA_TITLES[reference])
     apply_section_scale(axes[0], extent, scale)
     return fig
 
@@ -593,15 +609,9 @@ def draw_grid_n2(
         _hi = float(np.nanpercentile(_logpos, 99))
     else:
         _lo, _hi = -12.0, 0.0
-    bounds, norm = colorbar_norm(vmin=_lo, vmax=_hi)
-    pc = ax.pcolormesh(
-        time_vals, p_mid_1d, N2_log, shading="nearest", cmap="plasma_r", norm=norm
-    )
-    cb = fig.colorbar(
-        pc,
-        ax=ax,
-        pad=0.02,
-        ticks=nice_ticks(float(bounds[0]), float(bounds[-1])),
+    bounds, _ = colorbar_norm(vmin=_lo, vmax=_hi)
+    _, cb = plot_section(
+        ax, time_vals, p_mid_1d, N2_log, cmap="plasma_r", bounds=bounds
     )
     cb.ax.set_title(f"log({unit_label('s-2')})", fontsize=report_tokens.ANNOT_FS)
     pressure_axis(ax)
@@ -968,7 +978,7 @@ def draw_stack_timeseries(  # noqa: C901
         plt.close(fig)
         return None
     if deployments:
-        _mark_deployments(list(axs[:, 0]), deployments)
+        draw_deployments(list(axs[:, 0]), deployments)
         # A site's axis spans its data, not the deployment windows.
         axs[0, 0].set_xlim(min(t for t, _ in spans), max(t for _, t in spans))
     date_axis(axs[-1, 0])
@@ -980,7 +990,7 @@ def draw_stack_timeseries(  # noqa: C901
         ordered.reverse()
     in_legend = ordered
     if label_lines and first_row:
-        _label_line_ends(axs[0, 0], first_row, colors)
+        label_line_ends(axs[0, 0], first_row, colors)
         in_legend = [s for s in ordered if s not in first_row]
     elif keyed is not None:
         in_legend = [s for s in ordered if s not in set(keyed)]
@@ -1002,96 +1012,3 @@ def draw_stack_timeseries(  # noqa: C901
             legend=in_legend,
         )
     return fig
-
-
-def _label_line_ends(
-    ax: plt.Axes, ends: Mapping[str, float], colors: Mapping[str, object]
-) -> None:
-    """Write each serial just right of the axes at its line's last value, spread apart.
-
-    Labels closer than about one line of text are pushed apart vertically, in
-    order, so none overlaps another; each keeps its line's colour.
-    """
-    fig = ax.figure
-    fig.canvas.draw()
-    to_px = ax.transData.transform
-    height = ax.bbox.height
-    gap = 9.0 * fig.dpi / 72.0  # one small label's height, in pixels
-    ys = sorted(
-        (
-            (ax.transAxes.inverted().transform(to_px((0, v)))[1], s)
-            for s, v in ends.items()
-        ),
-        key=lambda p: p[0],
-    )
-    placed: list[tuple[float, str]] = []
-    for frac, serial in ys:
-        y = min(max(frac, 0.0), 1.0) * height
-        if placed and y - placed[-1][0] < gap:
-            y = placed[-1][0] + gap
-        placed.append((y, serial))
-    overflow = placed[-1][0] - height if placed else 0.0
-    if overflow > 0:  # shift down, keeping the spacing, so the top label stays in
-        placed = [(y - overflow, s) for y, s in placed]
-    for y, serial in placed:
-        ax.annotate(
-            serial,
-            xy=(1.0, y / height),
-            xycoords="axes fraction",
-            xytext=(3, 0),
-            textcoords="offset points",
-            va="center",
-            ha="left",
-            fontsize="small",
-            color=colors[serial],
-            annotation_clip=False,
-        )
-
-
-def _mark_deployments(
-    axes: list, deployments: list[tuple[np.datetime64, np.datetime64, str]]
-) -> None:
-    """Shade the gaps between deployments, line each boundary, name each deployment on top.
-
-    Each boundary line also gets a ▼ just above the top axes, pointing down at it,
-    on the strip where the deployment names are. The names and ▼ stay out of the
-    layout (the top panel's title is lifted over them), so a name centred beyond a
-    cropped time axis cannot collapse it.
-    """
-    import matplotlib.dates as mdates
-    import matplotlib.transforms as mtransforms
-
-    spans = sorted(deployments, key=lambda d: d[0])
-    for ax in axes:
-        for (_s0, e0, _n0), (s1, _e1, _n1) in zip(spans, spans[1:], strict=False):
-            if s1 > e0:
-                ax.axvspan(e0, s1, color="0.85", alpha=0.7, lw=0, zorder=0)
-            ax.axvline(s1, **DEPLOYMENT_BOUNDARY, zorder=1)
-    top = axes[0]
-    trans = mtransforms.blended_transform_factory(top.transData, top.transAxes)
-    # The triangle's tip touches the top of the axes: its center sits half a
-    # marker above.
-    above = mtransforms.offset_copy(trans, fig=top.figure, y=2.5, units="points")
-    for start, _end, _label in spans[1:]:
-        top.plot(
-            mdates.date2num(start),
-            1.0,
-            marker="v",
-            ms=5,
-            color=DEPLOYMENT_BOUNDARY["color"],
-            transform=above,
-            clip_on=False,
-            zorder=5,
-        )[0].set_in_layout(False)
-    for start, end, label in spans:
-        mid = mdates.date2num(start + (end - start) / 2)
-        top.text(
-            mid,
-            1.02,
-            label,
-            transform=trans,
-            ha="center",
-            va="bottom",
-            fontsize="small",
-            in_layout=False,
-        )
