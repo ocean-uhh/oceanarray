@@ -1446,7 +1446,7 @@ def _apply_stack_layout(ds_out: xr.Dataset) -> xr.Dataset:
 def _add_stage2_notes(
     ds_out: xr.Dataset, sampled: Mapping[str, Any], stage2_reason: str
 ) -> None:
-    """Name the levels stacked from stage 2, and those whose velocities that leaves magnetic or absent."""
+    """Record the stage-2 levels, and which of them have velocities left in magnetic north or absent."""
     serials, stage_labels = sampled["serials"], sampled["stage_labels"]
     at_stage2 = sorted(
         {
