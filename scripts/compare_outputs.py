@@ -58,6 +58,7 @@ class Recorder:
         self.n_compared = 0
         self.failures: list[str] = []
         self.missing: list[str] = []
+        self.consumed: set[str] = set()
 
     def pytest_configure(self, config: pytest.Config) -> None:  # noqa: ARG002  # pytest hook signature
         """Wrap each function before any test module imports it."""
@@ -93,6 +94,7 @@ class Recorder:
         if not path.exists():
             self.missing.append(stem)
             return
+        self.consumed.add(stem)
         expected = _normalized(pickle.loads(path.read_bytes()))
         self.n_compared += 1
         try:
@@ -100,18 +102,32 @@ class Recorder:
         except AssertionError as exc:
             self.failures.append(f"{stem}\n{exc}")
 
+    def dropped(self) -> list[str]:
+        """Return snapshots saved on main that the branch never produced.
+
+        A call the branch no longer makes (removed or renamed) leaves its main
+        snapshot unconsumed; without this the comparison would report success for
+        an output set that lost a member.
+        """
+        if self.mode != "compare":
+            return []
+        saved = {path.stem for path in self.folder.glob("*.pkl")}
+        return sorted(saved - self.consumed)
+
     def report(self) -> str:
         """Return what was saved or compared."""
         if self.mode == "save":
             return (
                 f"saved {len(list(self.folder.glob('*.pkl')))} results in {self.folder}"
             )
+        dropped = self.dropped()
         lines = [
             f"compared {self.n_compared}; differ {len(self.failures)}; "
-            f"not on main {len(self.missing)}"
+            f"not on main {len(self.missing)}; dropped on branch {len(dropped)}"
         ]
         lines += [failure[:3000] for failure in self.failures[:20]]
         lines += [f"not on main: {stem}" for stem in self.missing[:20]]
+        lines += [f"dropped on branch: {stem}" for stem in dropped[:20]]
         return "\n".join(lines)
 
 
@@ -138,11 +154,17 @@ def main() -> int:
     args = parser.parse_args()
     folder = args.save or args.compare
     folder.mkdir(parents=True, exist_ok=True)
+    if args.save:
+        # Start from a clean baseline so a removed call cannot leave a stale snapshot.
+        for old in folder.glob("*.pkl"):
+            old.unlink()
     recorder = Recorder(folder, "save" if args.save else "compare")
     os.environ.setdefault("MPLBACKEND", "Agg")
     code = pytest.main(args.pytest_args, plugins=[recorder])
     print(recorder.report())
-    if recorder.mode == "compare" and (recorder.failures or recorder.missing):
+    if recorder.mode == "compare" and (
+        recorder.failures or recorder.missing or recorder.dropped()
+    ):
         return 1
     return int(code)
 
