@@ -122,7 +122,7 @@ def _flag_parent(name: str) -> str:
     return name.removesuffix(MAPPED_SUFFIX).removesuffix("_qc")
 
 
-def _sample_interval_s(time_vals: np.ndarray) -> float:
+def _sample_interval_seconds(time_vals: np.ndarray) -> float:
     """Return the median sample interval in seconds; NaN for fewer than two samples."""
     if len(time_vals) < 2:
         return float("nan")
@@ -810,7 +810,7 @@ def _check_sample_interval(
     sampled: dict[str, Any], level: Mapping, index: int, ds: xr.Dataset, dt_seconds: int
 ) -> None:
     """Log the level, and warn once per instrument that samples slower than the step."""
-    interval_seconds = _sample_interval_s(ds["time"].values)
+    interval_seconds = _sample_interval_seconds(ds["time"].values)
     interval_text = f"{interval_seconds:.0f}s" if np.isfinite(interval_seconds) else "?"
     log.debug(
         f"  [{index:2d}] {level['instrument_type']:10s} s/n {level['serial']:<8}  "
@@ -2003,7 +2003,7 @@ def _stack_file(  # noqa: C901
             if not keep_going:
                 raise MooringError(f"{name}: could not read {path.name}: {e}") from e
             omitted.append(
-                f"{_instr_type_of(mooring, serial)} s/n {serial} "
+                f"{_instrument_type(mooring, serial)} s/n {serial} "
                 f"(could not load {path.name}: {e})"
             )
     omitted += [
@@ -2033,7 +2033,7 @@ def _stack_file(  # noqa: C901
     return write(ds, out_path, overwrite=True), ds
 
 
-def _instr_type_of(mooring: Mapping, serial: str) -> str:
+def _instrument_type(mooring: Mapping, serial: str) -> str:
     """Return the ``instrument`` of the entry whose cleaned serial is *serial*."""
     for entry in instrument_entries(mooring):
         if isinstance(entry, dict) and safe_serial(entry.get("serial", "")) == serial:

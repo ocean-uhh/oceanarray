@@ -296,8 +296,8 @@ def test_no_whole_step_message_does_not_name_the_yaml_key(cfg):
 def test_sample_interval_is_nan_for_fewer_than_two_samples(stage3):
     """One sample has no interval; nothing is assumed."""
     one = stage3["2941"].isel(time=slice(0, 1))
-    assert np.isnan(st._sample_interval_s(one["time"].values))
-    assert st._sample_interval_s(stage3["2941"]["time"].values) == 60.0
+    assert np.isnan(st._sample_interval_seconds(one["time"].values))
+    assert st._sample_interval_seconds(stage3["2941"]["time"].values) == 60.0
 
 
 def test_history_names_the_method_once(stage3, cfg):

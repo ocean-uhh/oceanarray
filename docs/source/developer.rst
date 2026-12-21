@@ -967,6 +967,8 @@ The rest:
        - the dataset after one processing step
      * - ``_add_<what>(…)``
        - the target with variables, attributes or flags added
+     * - ``_join_<what>(…)``
+       - pieces from several deployments, end to end or merged into one
      * - ``_rename_<what>(ds)``, ``_to_canonical_<form>(ds)``
        - renamed variables; a foreign layout in ours
      * - a noun (``_time_axis_bounds``)

@@ -13,6 +13,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -282,6 +283,15 @@ def _join_level_values(parts: list[np.ndarray | None], sizes: list[int]) -> np.n
     return np.concatenate(filled)
 
 
+class _Placement(NamedTuple):
+    """Where each level sits, and the overlap block's rows, depths and levels."""
+
+    level_index: np.ndarray
+    overlap_rows: np.ndarray
+    overlap_depths: np.ndarray
+    overlap_levels: np.ndarray
+
+
 def _place(
     starts: Sequence[int],
     lengths: Sequence[int],
@@ -290,7 +300,7 @@ def _place(
     n_time: int,
     n_depths: int,
     overlap: str,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> _Placement:
     """Return which level fills each step of each depth, and the overlap block's rows, depths and levels."""
     level_index = np.full((n_time, n_depths), -1, dtype=np.int32)
     ov_rows, ov_depths, ov_levels = [], [], []
@@ -318,7 +328,12 @@ def _place(
     )
     levels = np.concatenate(ov_levels) if ov_levels else np.array([], dtype=np.int64)
     order = np.lexsort((overlap_depth_index, rows))
-    return level_index, rows[order], overlap_depth_index[order], levels[order]
+    return _Placement(
+        level_index=level_index,
+        overlap_rows=rows[order],
+        overlap_depths=overlap_depth_index[order],
+        overlap_levels=levels[order],
+    )
 
 
 def _same_value(a: object, b: object) -> bool:
@@ -372,7 +387,7 @@ _OWN_ATTRS = frozenset(
 )
 
 
-def concat(  # noqa: C901
+def concat(
     stacks: Sequence[xr.Dataset],
     *,
     name: str,
@@ -427,45 +442,165 @@ def concat(  # noqa: C901
         raise MooringError("concat needs at least two deployment stacks.")
     if overlap not in ("newer", "older"):
         raise MooringError(f"overlap must be 'newer' or 'older', not {overlap!r}.")
-    order = np.argsort([ds["time"].values[0] for ds in stacks], kind="stable")
-    stacks = [stacks[i] for i in order]
-    sources = [sources[i] for i in order] if sources is not None else None
-    mooring_dicts = (
-        [mooring_dicts[i] for i in order] if mooring_dicts is not None else None
-    )
-    names = [
-        str(ds.attrs.get("mooring_name", f"deployment {i}"))
-        for i, ds in enumerate(stacks)
+    stacks, sources, mooring_dicts = _sort_by_start(stacks, sources, mooring_dicts)
+    deployment_names = [
+        str(ds.attrs.get("mooring_name", f"deployment {ii}"))
+        for ii, ds in enumerate(stacks)
     ]
-    dt = _check_time_steps(stacks, names)
-    reference, tolerance = _depth_rule(stacks, names)
-    own_rules = [to_json(from_attrs(ds.attrs)) for ds in stacks]
+    dt = _check_time_steps(stacks, deployment_names)
+    depth_reference, tolerance = _depth_rule(stacks, deployment_names)
+    deployment_mask_flags, site_mask_flags = _resolve_site_mask_flags(
+        stacks, deployment_names, mask_flags, name
+    )
+    time, starts, lengths = _site_time_axis(stacks, dt)
+    levels = _build_level_table(stacks, deployment_names, depth_reference, tolerance)
+    placed = _place(
+        starts,
+        lengths,
+        levels["depth_index"],
+        levels["deployment"],
+        time.size,
+        len(levels["depth_groups"]),
+        overlap,
+    )
+    data_vars, overlap_series = _join_time_series(stacks, levels, placed, starts)
+    _join_level_variables(data_vars, stacks, levels["sizes"])
+    _join_sensor_records(data_vars, stacks, deployment_names, levels["sizes"])
+    _add_level_table(data_vars, levels, depth_reference)
+    _add_overlap_block(data_vars, time, placed, overlap_series)
+    data_vars["deployment_index"] = xr.Variable(
+        ("time",),
+        _deployment_index(starts, lengths, time.size, overlap),
+        {
+            "long_name": "deployment whose levels count at this step (-1: none in the water)",
+            "comment": (
+                f"where two deployments overlap, the {overlap} one counts; a depth "
+                "that deployment has no level in keeps the other's (see level_index)"
+            ),
+        },
+    )
+    shared = _add_deployment_record(
+        data_vars,
+        stacks,
+        deployment_names,
+        deployment_mask_flags,
+        mooring_dicts,
+        sources,
+    )
+    # Deployments may come from different packages (DOIs differ by year); only a
+    # second license draws a warning, since a user must follow each.
+    joined_sources = attribution.join_sources(
+        [ds.attrs for ds in stacks],
+        what=f"{name}: the deployments",
+        warn=("source_license",),
+    )
+    out = xr.Dataset(data_vars, coords=_level_coords(stacks, levels, time))
+    out.attrs.update(shared)
+    out.attrs.pop("stack_mask_flag_sources", None)
+    out.attrs.update(
+        attribution.to_attrs(
+            attribution.merge_people(attribution.read_own(ds.attrs) for ds in stacks)
+        )
+    )
+    out.attrs.update(joined_sources)
+    out.attrs.update(
+        {
+            "site_name": name,
+            "mooring_name": name,
+            "deployments": " ".join(deployment_names),
+            "n_deployments": len(stacks),
+            "dt_seconds": dt,
+            "depth_match": depth_reference,
+            "depth_tolerance_m": tolerance,
+            "overlap_rule": overlap,
+            STACK_ATTR: site_mask_flags,
+            "stack_mask_flag_sources": FLAG_SOURCES,
+            **_site_position(data_vars),
+            "deployment_time": _time_text(stacks[0].attrs.get("deployment_time")),
+            "recovery_time": _time_text(stacks[-1].attrs.get("recovery_time")),
+            "featureType": "timeSeries",
+            "Conventions": "CF-1.13",
+            "data_mode": "P",
+            "history": "",
+        }
+    )
+    _add_site_history(out, deployment_names, dt, len(levels["depth_groups"]), overlap)
+    product_sources = attribution.deployment_sources(
+        {},
+        {
+            key: value.values
+            for key, value in data_vars.items()
+            if key.startswith("deployment_source_")
+        },
+    )
+    return attribution.apply_product_citation(
+        out, f"{name} site stack", product_sources
+    )
+
+
+def _sort_by_start(
+    stacks: Sequence[xr.Dataset],
+    sources: Sequence[tuple[str, str]] | None,
+    mooring_dicts: Sequence[Mapping] | None,
+) -> tuple[list[xr.Dataset], list | None, list | None]:
+    """Return the stacks, sources and mooring dicts in order of each stack's first time."""
+    order = np.argsort([ds["time"].values[0] for ds in stacks], kind="stable")
+    return (
+        [stacks[ii] for ii in order],
+        [sources[ii] for ii in order] if sources is not None else None,
+        [mooring_dicts[ii] for ii in order] if mooring_dicts is not None else None,
+    )
+
+
+def _resolve_site_mask_flags(
+    stacks: Sequence[xr.Dataset],
+    deployment_names: Sequence[str],
+    mask_flags: Iterable[int] | Mapping[str, Iterable[int]] | None,
+    name: str,
+) -> tuple[list[str], str]:
+    """Return each deployment's mask flags and the site's, as JSON; raise MooringError when they cannot agree."""
+    deployment_mask_flags = [to_json(from_attrs(ds.attrs)) for ds in stacks]
     if mask_flags is not None:
         try:
-            site_rule = to_json(resolve_mask_flags(mask_flags))
+            return deployment_mask_flags, to_json(resolve_mask_flags(mask_flags))
         except ValueError as exc:
             raise MooringError(f"{name}: {exc}") from exc
-    elif len(set(own_rules)) > 1:
+    if len(set(deployment_mask_flags)) > 1:
         raise MooringError(
             f"{name}: the deployments hide different flags ("
-            + "; ".join(f"{n} {r}" for n, r in zip(names, own_rules, strict=True))
+            + "; ".join(
+                f"{deployment} {flags}"
+                for deployment, flags in zip(
+                    deployment_names, deployment_mask_flags, strict=True
+                )
+            )
             + "); give mask_flags (CLI --mask-flags) for the site."
         )
-    else:
-        site_rule = own_rules[0]
+    return deployment_mask_flags, deployment_mask_flags[0]
 
+
+def _site_time_axis(
+    stacks: Sequence[xr.Dataset], dt: int
+) -> tuple[np.ndarray, list[int], list[int]]:
+    """Return the site's time axis, and each stack's first row and length on it."""
     # The joined axis is the stack axis of the whole site window: every stack sits
     # on whole steps of the same dt, so each one's steps are a run of it.
-    t_first = [ds["time"].values[0].astype("datetime64[ns]") for ds in stacks]
-    t_last = [ds["time"].values[-1].astype("datetime64[ns]") for ds in stacks]
-    time = time_axis(t_first[0], max(t_last), dt)
-    n_time = time.size
+    first_times = [ds["time"].values[0].astype("datetime64[ns]") for ds in stacks]
+    last_times = [ds["time"].values[-1].astype("datetime64[ns]") for ds in stacks]
+    time = time_axis(first_times[0], max(last_times), dt)
     step = np.timedelta64(dt, "s").astype("timedelta64[ns]")
-    starts = [int((t - time[0]) // step) for t in t_first]
-    lengths = [ds.sizes["time"] for ds in stacks]
-    sizes = [ds.sizes["N_LEVELS"] for ds in stacks]
+    starts = [int((first - time[0]) // step) for first in first_times]
+    return time, starts, [ds.sizes["time"] for ds in stacks]
 
-    # ── The level table ───────────────────────────────────────────────
+
+def _build_level_table(
+    stacks: Sequence[xr.Dataset],
+    deployment_names: Sequence[str],
+    depth_reference: str,
+    tolerance: float,
+) -> dict:
+    """Return every level's deployment, serial, type, hab, depth, id and depth index, and the depths deep-first."""
+    sizes = [ds.sizes["N_LEVELS"] for ds in stacks]
     deployment = np.repeat(np.arange(len(stacks), dtype=np.int16), sizes)
     serial = np.concatenate([ds["serial"].values.astype(str) for ds in stacks])
     instrument_type = np.concatenate(
@@ -474,7 +609,10 @@ def concat(  # noqa: C901
     hab = np.concatenate([ds["hab"].values.astype(float) for ds in stacks])
     depth = np.concatenate([_level_depth(ds) for ds in stacks])
     level_id = np.array(
-        [f"{names[d]}/{s}" for d, s in zip(deployment, serial, strict=True)],
+        [
+            f"{deployment_names[kk]}/{level_serial}"
+            for kk, level_serial in zip(deployment, serial, strict=True)
+        ],
         dtype=object,
     )
     if len(set(level_id)) != level_id.size:
@@ -482,109 +620,109 @@ def concat(  # noqa: C901
             "Two levels share a deployment and serial; the deployments need distinct "
             "names (mooring_name) and serials."
         )
-    levels = [
+    level_dicts = [
         {
-            "deployment": int(d),
-            "serial": s,
-            "instrument_type": t,
-            "depth": float(z),
-            "hab": float(h),
+            "deployment": int(kk),
+            "serial": level_serial,
+            "instrument_type": level_type,
+            "depth": float(level_depth),
+            "hab": float(level_hab),
         }
-        for d, s, t, z, h in zip(
+        for kk, level_serial, level_type, level_depth, level_hab in zip(
             deployment, serial, instrument_type, depth, hab, strict=True
         )
     ]
-    depth_index, depth_list = _assign_depths(levels, reference, tolerance)
+    depth_index, depths = _assign_depths(level_dicts, depth_reference, tolerance)
     # Number the depths deep-first (largest depth, or smallest hab, first); a depth
     # with no known reference value goes last.
     depth_order = sorted(
-        range(len(depth_list)),
-        key=lambda k: (
-            not np.isfinite(depth_list[k]["center"]),
-            -depth_list[k]["center"]
-            if reference == "depth"
-            else depth_list[k]["center"],
+        range(len(depths)),
+        key=lambda kk: (
+            not np.isfinite(depths[kk]["center"]),
+            -depths[kk]["center"]
+            if depth_reference == "depth"
+            else depths[kk]["center"],
         ),
     )
     renumber = {old: new for new, old in enumerate(depth_order)}
-    depth_index = np.array([renumber[int(s)] for s in depth_index], dtype=np.int32)
-    depth_list = [depth_list[k] for k in depth_order]
-    n_depths = len(depth_list)
+    return {
+        "sizes": sizes,
+        "deployment": deployment,
+        "serial": serial,
+        "instrument_type": instrument_type,
+        "hab": hab,
+        "depth": depth,
+        "level_id": level_id,
+        "depth_index": np.array(
+            [renumber[int(index)] for index in depth_index], dtype=np.int32
+        ),
+        "depth_groups": [depths[kk] for kk in depth_order],
+    }
 
-    level_index, ov_rows, ov_depths, ov_levels = _place(
-        starts, lengths, depth_index, deployment, n_time, n_depths, overlap
-    )
 
-    # ── The time series, one stack variable at a time ─────────────────
-    ts_names: list[str] = []
+def _join_time_series(
+    stacks: Sequence[xr.Dataset],
+    levels: Mapping,
+    placed: _Placement,
+    starts: Sequence[int],
+) -> tuple[dict[str, xr.Variable], dict[str, xr.Variable]]:
+    """Return each time series on ``(time, N_DEPTHS)`` with ``level_index``, and its overlap values."""
+    level_index = placed.level_index
+    overlap_rows = placed.overlap_rows
+    overlap_levels = placed.overlap_levels
+    var_names: list[str] = []
     for ds in stacks:
-        ts_names += [
-            v
-            for v in ds.data_vars
-            if ds[v].dims == ("time", "N_LEVELS") and v not in ts_names
+        var_names += [
+            var_name
+            for var_name in ds.data_vars
+            if ds[var_name].dims == ("time", "N_LEVELS") and var_name not in var_names
         ]
-    first_of = {v: next(ds[v] for ds in stacks if v in ds.data_vars) for v in ts_names}
+    first_of = {
+        var_name: next(ds[var_name] for ds in stacks if var_name in ds.data_vars)
+        for var_name in var_names
+    }
     # Only a flag gets the "missing" flag where its depth is empty; any other
     # variable becomes float so its gaps can be NaN.
     flags = {
-        v
-        for v, da in first_of.items()
-        if da.dtype.kind in "iu" and v.endswith(("_qc", "_flag", MAPPED_SUFFIX))
+        var_name
+        for var_name, da in first_of.items()
+        if da.dtype.kind in "iu" and var_name.endswith(("_qc", "_flag", MAPPED_SUFFIX))
     }
-    level_offset = np.cumsum([0, *sizes])
-    grid = {
-        v: np.full(
-            (n_time, n_depths),
-            _QC_MISSING if v in flags else np.nan,
-            dtype=first_of[v].dtype if v in flags else np.float32,
-        )
-        for v in ts_names
+    fill = {
+        var_name: (_QC_MISSING, first_of[var_name].dtype)
+        if var_name in flags
+        else (np.nan, np.float32)
+        for var_name in var_names
     }
-    over = {
-        v: np.full(
-            ov_rows.size,
-            _QC_MISSING if v in flags else np.nan,
-            dtype=first_of[v].dtype if v in flags else np.float32,
-        )
-        for v in ts_names
+    series = {
+        var_name: np.full(level_index.shape, *fill[var_name]) for var_name in var_names
     }
-    for k, ds in enumerate(stacks):
-        a, n = starts[k], lengths[k]
-        rows = slice(a, a + n)
-        for v in ts_names:
-            if v not in ds.data_vars:
-                parents = (
-                    ["east_velocity", "north_velocity", "up_velocity"]
-                    if v == "velocity_flag"
-                    else [v.removesuffix(MAPPED_SUFFIX).removesuffix("_qc")]
-                )
-                parents = [p for p in parents if p in ds.data_vars]
-                if v not in flags or not parents:
-                    continue
-                # A deployment without this flag variable: 0 (not QC'd) where it
-                # has a value (any velocity component, for velocity_flag), 9 where
-                # it has none.
-                present = np.zeros((ds.sizes["time"], ds.sizes["N_LEVELS"]), dtype=bool)
-                for p in parents:
-                    present |= np.isfinite(ds[p].transpose("time", "N_LEVELS").values)
-                values = np.where(present, params.QC_NOT_EVALUATED, _QC_MISSING).astype(
-                    first_of[v].dtype
-                )
-            else:
-                values = ds[v].transpose("time", "N_LEVELS").values
-            for j in range(sizes[k]):
-                lvl = level_offset[k] + j
-                s = depth_index[lvl]
-                mine = np.flatnonzero(level_index[rows, s] == lvl)
-                grid[v][a + mine, s] = values[mine, j]
-                spill = np.flatnonzero(ov_levels == lvl)
+    overlap_series = {
+        var_name: np.full(overlap_rows.size, *fill[var_name]) for var_name in var_names
+    }
+    level_offset = np.cumsum([0, *levels["sizes"]])
+    for kk, ds in enumerate(stacks):
+        rows = slice(starts[kk], starts[kk] + ds.sizes["time"])
+        for var_name in var_names:
+            values = _deployment_values(ds, var_name, flags, first_of[var_name].dtype)
+            if values is None:
+                continue
+            for jj in range(levels["sizes"][kk]):
+                level = level_offset[kk] + jj
+                depth_index = levels["depth_index"][level]
+                mine = np.flatnonzero(level_index[rows, depth_index] == level)
+                series[var_name][starts[kk] + mine, depth_index] = values[mine, jj]
+                spill = np.flatnonzero(overlap_levels == level)
                 if spill.size:
-                    over[v][spill] = values[ov_rows[spill] - a, j]
+                    overlap_series[var_name][spill] = values[
+                        overlap_rows[spill] - starts[kk], jj
+                    ]
             del values
-
-    data_vars: dict[str, xr.Variable] = {
-        v: xr.Variable(("time", "N_DEPTHS"), grid[v], attrs=dict(first_of[v].attrs))
-        for v in ts_names
+    data_vars = {
+        var_name: xr.Variable(
+            ("time", "N_DEPTHS"), series[var_name], attrs=dict(first_of[var_name].attrs)
+        )
+        for var_name in var_names
     }
     data_vars["level_index"] = xr.Variable(
         ("time", "N_DEPTHS"),
@@ -593,57 +731,113 @@ def concat(  # noqa: C901
             "long_name": "index into N_LEVELS of the level behind each value (-1: none)",
         },
     )
+    return data_vars, {
+        var_name: xr.Variable(
+            ("N_OVERLAP",),
+            overlap_series[var_name],
+            attrs=dict(first_of[var_name].attrs),
+        )
+        for var_name in var_names
+    }
 
-    level_names = sorted(
+
+def _deployment_values(
+    ds: xr.Dataset, var_name: str, flags: set[str], dtype: np.dtype
+) -> np.ndarray | None:
+    """Return one deployment's ``(time, N_LEVELS)`` values of a variable, a filled-in flag, or None."""
+    if var_name in ds.data_vars:
+        return ds[var_name].transpose("time", "N_LEVELS").values
+    parents = (
+        ["east_velocity", "north_velocity", "up_velocity"]
+        if var_name == "velocity_flag"
+        else [var_name.removesuffix(MAPPED_SUFFIX).removesuffix("_qc")]
+    )
+    parents = [parent for parent in parents if parent in ds.data_vars]
+    if var_name not in flags or not parents:
+        return None
+    # A deployment without this flag variable: 0 (not QC'd) where it has a value
+    # (any velocity component, for velocity_flag), 9 where it has none.
+    has_value = np.zeros((ds.sizes["time"], ds.sizes["N_LEVELS"]), dtype=bool)
+    for parent in parents:
+        has_value |= np.isfinite(ds[parent].transpose("time", "N_LEVELS").values)
+    return np.where(has_value, params.QC_NOT_EVALUATED, _QC_MISSING).astype(dtype)
+
+
+def _join_level_variables(
+    data_vars: dict, stacks: Sequence[xr.Dataset], sizes: Sequence[int]
+) -> None:
+    """Add every per-level (``N_LEVELS``) or scalar stack variable, joined across deployments."""
+    level_var_names = sorted(
         {
-            v
+            var_name
             for ds in stacks
-            for v in ds.variables
-            if v not in _LEVEL_COORDS
-            and not sensors._is_record(v)
-            and "time" not in ds[v].dims
-            and ds[v].dims in ((), ("N_LEVELS",))
+            for var_name in ds.variables
+            if var_name not in _LEVEL_COORDS
+            and not sensors._is_record(var_name)
+            and "time" not in ds[var_name].dims
+            and ds[var_name].dims in ((), ("N_LEVELS",))
         }
     )
-    for var in level_names:
-        parts = [_per_level(ds, var) for ds in stacks]
-        first = next(ds[var] for ds in stacks if var in ds.variables)
-        joined = _join_level_values(parts, sizes)
-        if var.endswith(("_flag_translation", "_flag_translation_counts")):
+    for var_name in level_var_names:
+        first = next(ds[var_name] for ds in stacks if var_name in ds.variables)
+        joined = _join_level_values([_per_level(ds, var_name) for ds in stacks], sizes)
+        if var_name.endswith(("_flag_translation", "_flag_translation_counts")):
             # A deployment whose instruments had no originator flags.
-            empty = "none" if var.endswith("_translation") else "{}"
+            empty = "none" if var_name.endswith("_translation") else "{}"
             joined = np.where(joined == "", empty, joined)
-        data_vars[var] = xr.Variable(("N_LEVELS",), joined, attrs=dict(first.attrs))
-    # Each deployment's sensor records, named with its deployment code so an
-    # instrument recalibrated between deployments keeps a record per deployment;
-    # the level links follow the new names.
-    renamed: list[dict[str, str]] = []
+        data_vars[var_name] = xr.Variable(
+            ("N_LEVELS",), joined, attrs=dict(first.attrs)
+        )
+
+
+def _join_sensor_records(
+    data_vars: dict,
+    stacks: Sequence[xr.Dataset],
+    deployment_names: Sequence[str],
+    sizes: Sequence[int],
+) -> None:
+    """Add each deployment's sensor records, named with its deployment code, and relink the levels."""
+    # Named per deployment so an instrument recalibrated between deployments keeps
+    # a record per deployment.
     codes = [_deployment_code(ds) for ds in stacks]
     if "" in codes or len(set(codes)) < len(codes):
         # Two deployments in one month, or one without a deployment time: the
         # deployment names keep the records apart.
-        codes = [re.sub(r"\W+", "_", n) for n in names]
+        codes = [re.sub(r"\W+", "_", deployment) for deployment in deployment_names]
+    renamed: list[dict[str, str]] = []
     for ds, code in zip(stacks, codes, strict=True):
-        names_k = {}
-        for rec, attrs in sensors.records(ds).items():
-            names_k[rec] = f"{rec}_{code}" if code else rec
-            data_vars[names_k[rec]] = xr.Variable((), np.int8(0), attrs=attrs)
-        renamed.append(names_k)
-    if "sensor" in data_vars:
-        offsets = np.cumsum([0, *sizes])
-        links = np.array(data_vars["sensor"].values, dtype=object)
-        for k, names_k in enumerate(renamed):
-            for j in range(offsets[k], offsets[k + 1]):
-                links[j] = names_k.get(str(links[j]), str(links[j]))
-        data_vars["sensor"] = xr.Variable(
-            ("N_LEVELS",), links, attrs=dict(data_vars["sensor"].attrs)
-        )
+        new_names = {}
+        for record, attrs in sensors.records(ds).items():
+            new_names[record] = f"{record}_{code}" if code else record
+            data_vars[new_names[record]] = xr.Variable((), np.int8(0), attrs=attrs)
+        renamed.append(new_names)
+    if "sensor" not in data_vars:
+        return
+    offsets = np.cumsum([0, *sizes])
+    links = np.array(data_vars["sensor"].values, dtype=object)
+    for kk, new_names in enumerate(renamed):
+        for jj in range(offsets[kk], offsets[kk + 1]):
+            links[jj] = new_names.get(str(links[jj]), str(links[jj]))
+    data_vars["sensor"] = xr.Variable(
+        ("N_LEVELS",), links, attrs=dict(data_vars["sensor"].attrs)
+    )
+
+
+def _add_level_table(data_vars: dict, levels: Mapping, depth_reference: str) -> None:
+    """Add the per-level deployment, id, depth and depth index, and the depth table (``N_DEPTHS``)."""
+    depth, depth_index, depths = (
+        levels["depth"],
+        levels["depth_index"],
+        levels["depth_groups"],
+    )
     data_vars["deployment"] = xr.Variable(
-        ("N_LEVELS",), deployment, {"long_name": "index into DEPLOYMENT of this level"}
+        ("N_LEVELS",),
+        levels["deployment"],
+        {"long_name": "index into DEPLOYMENT of this level"},
     )
     data_vars["level_id"] = xr.Variable(
         ("N_LEVELS",),
-        level_id,
+        levels["level_id"],
         {
             "long_name": "deployment/serial: unique per level (serials repeat across deployments)"
         },
@@ -659,29 +853,30 @@ def concat(  # noqa: C901
         {
             "long_name": "index into N_DEPTHS of the level: its depth, shared across deployments",
             "comment": (
-                f"same instrument family, {reference} within the depth tolerance; depth "
+                f"same instrument family, {depth_reference} within the depth tolerance; depth "
                 "numbers change when a deployment is added or the depth-matching rule changes, "
                 "so a depth's value is nominal_depth, never its number"
             ),
         },
     )
-
-    # ── The depth table ────────────────────────────────────────────────
     nominal_depth = np.array(
         [
-            float(np.nanmean(depth[depth_index == k]))
-            if np.isfinite(depth[depth_index == k]).any()
+            float(np.nanmean(depth[depth_index == kk]))
+            if np.isfinite(depth[depth_index == kk]).any()
             else np.nan
-            for k in range(n_depths)
+            for kk in range(len(depths))
         ]
     )
     data_vars["depth_family"] = xr.Variable(
-        ("N_DEPTHS",), np.array([s["family"] for s in depth_list], dtype=object)
+        ("N_DEPTHS",), np.array([group["family"] for group in depths], dtype=object)
     )
     data_vars["depth_match_value"] = xr.Variable(
         ("N_DEPTHS",),
-        np.array([s["center"] for s in depth_list], dtype=np.float32),
-        {"long_name": f"mean {reference} of the levels at this depth", "units": "m"},
+        np.array([group["center"] for group in depths], dtype=np.float32),
+        {
+            "long_name": f"mean {depth_reference} of the levels at this depth",
+            "units": "m",
+        },
     )
     data_vars["nominal_depth"] = xr.Variable(
         ("N_DEPTHS",),
@@ -690,250 +885,251 @@ def concat(  # noqa: C901
     )
     data_vars["depth_tolerance"] = xr.Variable(
         ("N_DEPTHS",),
-        np.array([s["tolerance"] for s in depth_list], dtype=np.float32),
+        np.array([group["tolerance"] for group in depths], dtype=np.float32),
         {
-            "long_name": f"largest {reference} distance from the depth's center that joined it",
+            "long_name": f"largest {depth_reference} distance from the depth's center that joined it",
             "comment": "half the bin size for ADCP depths",
             "units": "m",
         },
     )
 
-    # ── The overlap block ─────────────────────────────────────────────
+
+def _add_overlap_block(
+    data_vars: dict,
+    time: np.ndarray,
+    placed: _Placement,
+    overlap_series: Mapping[str, xr.Variable],
+) -> None:
+    """Add the overlap block (``N_OVERLAP``): the values a deployment overlap left out of the series."""
+    overlap_rows = placed.overlap_rows
+    overlap_depths = placed.overlap_depths
+    overlap_levels = placed.overlap_levels
     data_vars["overlap_time"] = xr.Variable(
-        ("N_OVERLAP",), time[ov_rows], {"long_name": "step of the overlapping value"}
+        ("N_OVERLAP",),
+        time[overlap_rows],
+        {"long_name": "step of the overlapping value"},
     )
     data_vars["overlap_depth_index"] = xr.Variable(
         ("N_OVERLAP",),
-        ov_depths.astype(np.int32),
+        overlap_depths.astype(np.int32),
         {"long_name": "depth index of the value"},
     )
     data_vars["overlap_level_index"] = xr.Variable(
         ("N_OVERLAP",),
-        ov_levels.astype(np.int32),
+        overlap_levels.astype(np.int32),
         {"long_name": "index into N_LEVELS of the level the value is from"},
     )
-    for v in ts_names:
-        data_vars[f"overlap_{v}"] = xr.Variable(
-            ("N_OVERLAP",), over[v], attrs=dict(first_of[v].attrs)
-        )
+    for var_name, variable in overlap_series.items():
+        data_vars[f"overlap_{var_name}"] = variable
 
-    # Which deployment counts at each step: -1 in gaps; the overlap rule decides
-    # where two are in the water.
-    index = np.full(n_time, -1, dtype=np.int16)
-    sequence = (
-        range(len(stacks)) if overlap == "newer" else reversed(range(len(stacks)))
-    )
-    for k in sequence:
-        index[starts[k] : starts[k] + lengths[k]] = k
-    data_vars["deployment_index"] = xr.Variable(
-        ("time",),
-        index,
-        {
-            "long_name": "deployment whose levels count at this step (-1: none in the water)",
-            "comment": (
-                f"where two deployments overlap, the {overlap} one counts; a depth "
-                "that deployment has no level in keeps the other's (see level_index)"
-            ),
-        },
-    )
 
-    # ── The DEPLOYMENT record ─────────────────────────────────────────
-    def _deployment_var(
-        values: list, attrs: dict | None = None, dtype: type = object
-    ) -> xr.Variable:
-        return xr.Variable(("DEPLOYMENT",), np.array(values, dtype=dtype), attrs or {})
+def _deployment_index(
+    starts: Sequence[int], lengths: Sequence[int], n_times: int, overlap: str
+) -> np.ndarray:
+    """Return the deployment that counts at each step: -1 in gaps, the overlap rule where two are in the water."""
+    index = np.full(n_times, -1, dtype=np.int16)
+    order = range(len(starts)) if overlap == "newer" else reversed(range(len(starts)))
+    for kk in order:
+        index[starts[kk] : starts[kk] + lengths[kk]] = kk
+    return index
 
-    lats = [parse_coordinate(ds.attrs.get("latitude")) for ds in stacks]
-    lons = [parse_coordinate(ds.attrs.get("longitude")) for ds in stacks]
-    people = [attribution.read_own(ds.attrs) for ds in stacks]
+
+def _deployment_variable(
+    values: list, attrs: dict | None = None, dtype: type = object
+) -> xr.Variable:
+    """Return one value per deployment as a ``DEPLOYMENT`` variable."""
+    return xr.Variable(("DEPLOYMENT",), np.array(values, dtype=dtype), attrs or {})
+
+
+def _add_deployment_record(
+    data_vars: dict,
+    stacks: Sequence[xr.Dataset],
+    deployment_names: Sequence[str],
+    deployment_mask_flags: Sequence[str],
+    mooring_dicts: Sequence[Mapping] | None,
+    sources: Sequence[tuple[str, str]] | None,
+) -> dict[str, object]:
+    """Add the DEPLOYMENT record; return the stack attributes every deployment shares."""
+    latitudes = [parse_coordinate(ds.attrs.get("latitude")) for ds in stacks]
+    longitudes = [parse_coordinate(ds.attrs.get("longitude")) for ds in stacks]
     data_vars.update(
         {
-            "deployment_name": _deployment_var(names),
-            "deployment_stack_mask_flags": _deployment_var(own_rules),
-            "deployment_time": _deployment_var(
+            "deployment_name": _deployment_variable(deployment_names),
+            "deployment_stack_mask_flags": _deployment_variable(deployment_mask_flags),
+            "deployment_time": _deployment_variable(
                 [_time_text(ds.attrs.get("deployment_time")) for ds in stacks]
             ),
-            "recovery_time": _deployment_var(
+            "recovery_time": _deployment_variable(
                 [_time_text(ds.attrs.get("recovery_time")) for ds in stacks]
             ),
-            "deployment_latitude": _deployment_var(
-                [np.nan if v is None else v for v in lats],
+            "deployment_latitude": _deployment_variable(
+                [np.nan if value is None else value for value in latitudes],
                 {"units": "degrees_north"},
                 np.float64,
             ),
-            "deployment_longitude": _deployment_var(
-                [np.nan if v is None else v for v in lons],
+            "deployment_longitude": _deployment_variable(
+                [np.nan if value is None else value for value in longitudes],
                 {"units": "degrees_east"},
                 np.float64,
             ),
-            "deployment_waterdepth": _deployment_var(
+            "deployment_waterdepth": _deployment_variable(
                 [_waterdepth(ds) for ds in stacks],
                 {"units": "m"},
                 np.float64,
             ),
-            "deployment_settings": _deployment_var(
+            "deployment_settings": _deployment_variable(
                 [str(ds.attrs.get("deployment_settings", "")) for ds in stacks],
                 {"comment": "the settings that built each stack, as YAML"},
             ),
-            "deployment_history": _deployment_var(
+            "deployment_history": _deployment_variable(
                 [str(ds.attrs.get("history", "")) for ds in stacks]
             ),
         }
     )
     # Each deployment's people, as its stack names them.
+    people = [attribution.to_attrs(attribution.read_own(ds.attrs)) for ds in stacks]
     for attr in (
         *attribution.PI_ATTRS.values(),
         *attribution.CONTRIBUTOR_ATTRS.values(),
     ):
-        listed = [attribution.to_attrs(p).get(attr, "") for p in people]
+        listed = [own.get(attr, "") for own in people]
         if any(listed):
-            data_vars[f"deployment_{attr}"] = _deployment_var(listed)
+            data_vars[f"deployment_{attr}"] = _deployment_variable(listed)
     # Where each deployment's mooring-level value came from, beside its record
     # variable (empty for a deployment that does not say).
     for field in _mooring.SOURCE_FIELDS:
         key = f"{field}_source"
         if any(ds.attrs.get(key) for ds in stacks):
             record = _SOURCE_RECORD.get(field, field)
-            data_vars[f"{record}_source"] = _deployment_var(
+            data_vars[f"{record}_source"] = _deployment_variable(
                 [str(ds.attrs.get(key) or "") for ds in stacks]
             )
-    # Any other stack attribute: once when every deployment agrees, else one
-    # value per deployment.
-    shared: dict[str, object] = {}
-    for key in sorted({k for ds in stacks for k in ds.attrs} - _OWN_ATTRS):
-        values = [ds.attrs.get(key) for ds in stacks]
-        if all(v is not None for v in values) and all(
-            _same_value(v, values[0]) for v in values
-        ):
-            shared[key] = values[0]
-        else:
-            data_vars[f"deployment_{key}"] = _deployment_var(
-                ["" if v is None else str(v) for v in values]
-            )
     if mooring_dicts is not None:
-        # The legacy single cruise/ship keys are the deployment values only.
-        for side, keys in (
-            ("deployment_cruise", ("deployment_cruise", "cruise")),
-            ("deployment_ship", ("deployment_ship", "ship")),
-            ("recovery_cruise", ("recovery_cruise",)),
-            ("recovery_ship", ("recovery_ship",)),
-        ):
-            data_vars[side] = _deployment_var(
-                [
-                    str(next((d[k] for k in keys if d.get(k) not in (None, "")), ""))
-                    for d in mooring_dicts
-                ]
-            )
+        _add_cruises(data_vars, mooring_dicts)
     if sources is not None:
-        data_vars["stack_file"] = _deployment_var(
-            [f for f, _ in sources],
+        data_vars["stack_file"] = _deployment_variable(
+            [path for path, _ in sources],
             {
                 "long_name": "the deployment's stack file, relative to the site directory"
             },
         )
-        data_vars["stack_sha256"] = _deployment_var(
-            [h for _, h in sources], {"long_name": "SHA-256 of the stack file"}
+        data_vars["stack_sha256"] = _deployment_variable(
+            [digest for _, digest in sources],
+            {"long_name": "SHA-256 of the stack file"},
         )
     # Where each deployment's data came from (its stack's source_*), always one
     # value per deployment; the joined, de-duplicated lists go in the globals.
     for key in attribution.SOURCE_ATTRS:
         values = [str(ds.attrs.get(key) or "") for ds in stacks]
         if any(values):
-            data_vars[f"deployment_{key}"] = _deployment_var(values)
-    # Deployments may come from different packages (DOIs differ by year); only a
-    # second license draws a warning, since a user must follow each.
-    joined_sources = attribution.join_sources(
-        [ds.attrs for ds in stacks],
-        what=f"{name}: the deployments",
-        warn=("source_license",),
-    )
+            data_vars[f"deployment_{key}"] = _deployment_variable(values)
+    return _shared_attributes(data_vars, stacks)
 
-    out = xr.Dataset(
-        data_vars,
-        coords={
-            "time": xr.Variable(
-                "time",
-                time,
-                {"long_name": "time", "axis": "T", "standard_name": "time"},
-            ),
-            "serial": xr.Variable("N_LEVELS", serial),
-            "hab": xr.Variable(
-                "N_LEVELS", hab, {"units": "m", "long_name": "height above bottom"}
-            ),
-            "instrument_type": xr.Variable("N_LEVELS", instrument_type),
-            **(
-                {
-                    "source_stage": xr.Variable(
-                        "N_LEVELS",
-                        _join_level_values(
-                            [_per_level(ds, "source_stage") for ds in stacks], sizes
+
+def _add_cruises(data_vars: dict, mooring_dicts: Sequence[Mapping]) -> None:
+    """Add each deployment's deployment and recovery cruise and ship from its mooring YAML."""
+    # The legacy single cruise/ship keys are the deployment values only.
+    for side, keys in (
+        ("deployment_cruise", ("deployment_cruise", "cruise")),
+        ("deployment_ship", ("deployment_ship", "ship")),
+        ("recovery_cruise", ("recovery_cruise",)),
+        ("recovery_ship", ("recovery_ship",)),
+    ):
+        data_vars[side] = _deployment_variable(
+            [
+                str(
+                    next(
+                        (
+                            mooring_dict[key]
+                            for key in keys
+                            if mooring_dict.get(key) not in (None, "")
                         ),
-                        dict(
-                            next(ds for ds in stacks if "source_stage" in ds)[
-                                "source_stage"
-                            ].attrs
-                        ),
+                        "",
                     )
-                }
-                if any("source_stage" in ds.variables for ds in stacks)
-                else {}
+                )
+                for mooring_dict in mooring_dicts
+            ]
+        )
+
+
+def _shared_attributes(
+    data_vars: dict, stacks: Sequence[xr.Dataset]
+) -> dict[str, object]:
+    """Return the stack attributes every deployment agrees on; add the others as ``deployment_<name>``."""
+    shared: dict[str, object] = {}
+    for key in sorted({key for ds in stacks for key in ds.attrs} - _OWN_ATTRS):
+        values = [ds.attrs.get(key) for ds in stacks]
+        if all(value is not None for value in values) and all(
+            _same_value(value, values[0]) for value in values
+        ):
+            shared[key] = values[0]
+        else:
+            data_vars[f"deployment_{key}"] = _deployment_variable(
+                ["" if value is None else str(value) for value in values]
+            )
+    return shared
+
+
+def _level_coords(
+    stacks: Sequence[xr.Dataset], levels: Mapping, time: np.ndarray
+) -> dict[str, xr.Variable]:
+    """Return the site stack's coordinates: time, and each level's serial, hab, type and source stage."""
+    coords = {
+        "time": xr.Variable(
+            "time", time, {"long_name": "time", "axis": "T", "standard_name": "time"}
+        ),
+        "serial": xr.Variable("N_LEVELS", levels["serial"]),
+        "hab": xr.Variable(
+            "N_LEVELS",
+            levels["hab"],
+            {"units": "m", "long_name": "height above bottom"},
+        ),
+        "instrument_type": xr.Variable("N_LEVELS", levels["instrument_type"]),
+    }
+    with_stage = [ds for ds in stacks if "source_stage" in ds.variables]
+    if with_stage:
+        coords["source_stage"] = xr.Variable(
+            "N_LEVELS",
+            _join_level_values(
+                [_per_level(ds, "source_stage") for ds in stacks], levels["sizes"]
             ),
-        },
-    )
-    finite_lats = [v for v in lats if v is not None]
-    finite_lons = [v for v in lons if v is not None]
-    out.attrs.update(shared)
-    out.attrs.pop("stack_mask_flag_sources", None)
-    out.attrs.update(attribution.to_attrs(attribution.merge_people(people)))
-    out.attrs.update(joined_sources)
-    sources = attribution.deployment_sources(
-        {},
-        {
-            k: v.values
-            for k, v in data_vars.items()
-            if k.startswith("deployment_source_")
-        },
-    )
-    out.attrs.update(
-        {
-            "site_name": name,
-            "mooring_name": name,
-            "deployments": " ".join(names),
-            "n_deployments": len(stacks),
-            "dt_seconds": dt,
-            "depth_match": reference,
-            "depth_tolerance_m": tolerance,
-            "overlap_rule": overlap,
-            STACK_ATTR: site_rule,
-            "stack_mask_flag_sources": FLAG_SOURCES,
-            **(
-                {
-                    "latitude": float(np.nanmedian(finite_lats)),
-                    "longitude": float(np.nanmedian(finite_lons)),
-                }
-                if finite_lats and finite_lons
-                else {}
-            ),
-            "deployment_time": _time_text(stacks[0].attrs.get("deployment_time")),
-            "recovery_time": _time_text(stacks[-1].attrs.get("recovery_time")),
-            "featureType": "timeSeries",
-            "Conventions": "CF-1.13",
-            "data_mode": "P",
-            "history": "",
-        }
-    )
-    # One dated entry per step, so the page's processing table reads them back.
+            dict(with_stage[0]["source_stage"].attrs),
+        )
+    return coords
+
+
+def _site_position(data_vars: Mapping[str, xr.Variable]) -> dict[str, float]:
+    """Return the median deployment latitude and longitude, or nothing when either is unknown."""
+    latitudes = data_vars["deployment_latitude"].values
+    longitudes = data_vars["deployment_longitude"].values
+    if not (np.isfinite(latitudes).any() and np.isfinite(longitudes).any()):
+        return {}
+    return {
+        "latitude": float(np.nanmedian(latitudes)),
+        "longitude": float(np.nanmedian(longitudes)),
+    }
+
+
+def _add_site_history(
+    out: xr.Dataset,
+    deployment_names: Sequence[str],
+    dt: int,
+    n_depths: int,
+    overlap: str,
+) -> None:
+    """Add one dated history entry per step, so the page's processing table reads them back."""
+    n_overlap = out.sizes.get("N_OVERLAP", 0)
     append_history(
         out,
-        f"join: {len(stacks)} deployment stacks ({', '.join(names)}) on one {dt} s "
-        f"time axis in {n_depths} depths, each depth empty outside its levels' "
-        "deployments, nothing filled across a turnaround",
+        f"join: {len(deployment_names)} deployment stacks ({', '.join(deployment_names)}) "
+        f"on one {dt} s time axis in {n_depths} depths, each depth empty outside its "
+        "levels' deployments, nothing filled across a turnaround",
     )
     append_history(
         out,
         f"overlaps: where two deployments overlap the {overlap} one fills the depth, "
-        f"the other's {ov_rows.size} depth steps are in the overlap block"
-        if ov_rows.size
+        f"the other's {n_overlap} depth steps are in the overlap block"
+        if n_overlap
         else "overlaps: no deployments overlap",
     )
     append_history(
@@ -943,7 +1139,6 @@ def concat(  # noqa: C901
         "the site grid "
         f"({STACK_ATTR})",
     )
-    return attribution.apply_product_citation(out, f"{name} site stack", sources)
 
 
 def _is_site_stack(ds: xr.Dataset) -> bool:
