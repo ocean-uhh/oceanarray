@@ -81,7 +81,7 @@ def pcolormesh_panel(
     *,
     data: np.ndarray | None = None,
 ) -> Any:
-    """Draw a section panel (deprecated in 0.8.0, removed in 0.9.0); use :func:`~oceanarray.plotters.section_panels.plot_section`."""
+    """Draw a section panel (deprecated in 0.8.0, removed in 0.9.0); use :func:`~oceanarray.plotters.section_panels.plot_section` with :func:`~oceanarray.plotters.colorbars.label_colorbar`."""
     _deprecated.warn("oceanarray.plotters.primitives.pcolormesh_panel")
     values = _deprecated.resolve_keyword(
         "oceanarray.plotters.primitives.pcolormesh_panel(data=)",

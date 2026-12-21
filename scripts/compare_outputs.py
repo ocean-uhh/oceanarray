@@ -1,10 +1,11 @@
-"""Compare what ``stack()`` and ``concat()`` return before and after a refactor.
+"""Compare what ``stack()``, ``concat()`` and ``_validate_mooring()`` return before and after a refactor.
 
 Temporary: kept while the pipeline giants are split, then deleted.
 
 Run the test suite once on ``main`` with ``--save`` and once on the branch with
 ``--compare``. Every call the tests make is recorded by test and call number;
-values that change with the clock are left out (see ``_normalized``).
+datasets are compared with ``xr.testing.assert_identical`` and validation issues
+with ``==``; values that change with the clock are left out (see ``_normalized``).
 
     python scripts/compare_outputs.py --save /tmp/outputs-main
     python scripts/compare_outputs.py --compare /tmp/outputs-main
