@@ -322,3 +322,27 @@ def test_clock_table_unknown_readings_with_drift_are_not_read():
     assert shown["drift_s"] == 100.0
     assert shown["computer_time"] is None
     assert shown["has_correction"] is True
+
+
+def test_two_bad_timestamps_are_two_errors_computer_first():
+    """Both recovery readings unparsable: one ERROR each, the computer clock's first."""
+    cfg = _dune2()
+    entry = _entry(cfg, "2941")
+    entry["computer_clock_at_recovery"] = "25 July noon"
+    entry["instrument_clock_at_recovery"] = "after lunch"
+    errors = [
+        i.message
+        for i in _validate_mooring(cfg)
+        if i.level == "ERROR" and "is not a valid timestamp" in i.message
+    ]
+    assert len(errors) == 2
+    assert "computer_clock_at_recovery" in errors[0]
+    assert "instrument_clock_at_recovery" in errors[1]
+
+
+def test_an_entry_without_a_serial_is_named_by_its_index():
+    """An entry with no serial is named ``[serial index N]`` in its issues."""
+    cfg = _dune2()
+    del cfg["clamp"][0]["serial"]
+    messages = [i.message for i in _validate_mooring(cfg)]
+    assert any(message.startswith("[serial index 0]") for message in messages)

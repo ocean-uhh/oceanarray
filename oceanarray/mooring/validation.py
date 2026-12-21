@@ -585,8 +585,10 @@ def _check_entry_clock(entry: dict, prefix: str) -> list[ValidationIssue]:
                 f"must both be present or both absent",
             )
         )
-    elif has_computer_clock and any(
-        is_missing_clock_reading(entry[key]) for key in CLOCK_PAIR_KEYS
+    elif (
+        has_computer_clock
+        and has_instrument_clock
+        and any(is_missing_clock_reading(entry[key]) for key in CLOCK_PAIR_KEYS)
     ):
         fallback = (
             "; clock_drift_seconds is used instead"
@@ -601,7 +603,7 @@ def _check_entry_clock(entry: dict, prefix: str) -> list[ValidationIssue]:
                 f"{entry['instrument_clock_at_recovery']!r}){fallback}",
             )
         )
-    elif has_computer_clock:
+    elif has_computer_clock and has_instrument_clock:
         issues.extend(_check_clock_pair(entry, prefix))
 
     # clock_offset and clock_drift_seconds must be a finite number of seconds.
