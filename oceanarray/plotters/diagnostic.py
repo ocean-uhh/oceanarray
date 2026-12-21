@@ -730,7 +730,7 @@ def draw_clock_offset_check(  # noqa: C901
 # ---------------------------------------------------------------------------
 
 
-def draw_windows(  # noqa: C901
+def draw_windows(
     nc_path: PathLike,
     instrument_type: str | None = None,
     hours: int = 6,
@@ -794,29 +794,11 @@ def draw_windows(  # noqa: C901
         required="instrument_type",
     )
     import matplotlib.pyplot as plt
-    import xarray as xr
     from matplotlib.gridspec import GridSpec
-
-    from .primitives import date_axis
 
     ds = as_dataset(nc_path)
     # Stage1 background data (optional).  Closed in the finally block.
-    # Masks are computed later, after the stage2/3 x-axis bounds are known,
-    # so the grey trace is selected by the same window as the coloured data.
-    ds1 = None
-    time1 = None
-    start_mask1: np.ndarray | None = None
-    end_mask1: np.ndarray | None = None
-    if stage1_nc is not None:
-        stage1_nc = Path(stage1_nc)
-        try:
-            ds1 = xr.open_dataset(stage1_nc, decode_timedelta=False).load()
-            time1 = ds1["time"].values
-        except (OSError, KeyError, ValueError) as e:
-            logger.warning(
-                "%s: stage-1 record not drawn, cannot be read (%s)", stage1_nc.name, e
-            )
-            ds1 = None
+    stage1 = _read_stage1(stage1_nc) if stage1_nc is not None else None
     try:
         time = ds["time"].values
         if len(time) < 2:
@@ -832,216 +814,40 @@ def draw_windows(  # noqa: C901
         if not panels:
             return None
 
-        height_ratios = [
-            _COMPACT_PANEL_HEIGHT if vname in _COMPACT_PANEL_VARS else _PANEL_HEIGHT
-            for vname, *_ in panels
-        ]
-        nrows = len(panels)
+        height_ratios = _panel_heights(panels)
         fig = plt.figure(figsize=(width_in, sum(height_ratios)))
-        gs = GridSpec(
-            nrows,
+        grid = GridSpec(
+            len(panels),
             2,
             figure=fig,
             height_ratios=height_ratios,
             wspace=0.06,
             hspace=0.18,
         )
+        markers = _parse_vlines(vlines)
+        start_lo, start_hi, end_lo, end_hi = _window_bounds(time, start_mask, end_mask)
+        tilt = tilt_limits(ds)
 
-        def _plot_panel(  # noqa: C901
-            ax: plt.Axes,
-            vname: str,
-            label: str,
-            color: str,
-            invert: bool,
-            mask: np.ndarray,
-            col: str,
-        ) -> None:
-            _suspect_t, _fail_t = tilt_limits(ds)
-
-            if vname == "_pitch_roll_combo":
-                t = time[mask]
-                if len(t) < 2:
-                    ax.set_visible(False)
-                    return
-                if "pitch" in ds.data_vars:
-                    _p = ds["pitch"].values.astype(float)[mask]
-                    ax.plot(t, _p, color="tab:purple", lw=0.6, label="pitch", zorder=1)
-                    ax.scatter(t, _p, s=3, color="tab:purple", zorder=2, linewidths=0)
-                if "roll" in ds.data_vars:
-                    _r = ds["roll"].values.astype(float)[mask]
-                    ax.plot(t, _r, color="#8B4513", lw=0.6, label="roll", zorder=1)
-                    ax.scatter(t, _r, s=3, color="#8B4513", zorder=2, linewidths=0)
-                for _val, _c, _ls in [
-                    (_suspect_t, "tab:orange", "--"),
-                    (-_suspect_t, "tab:orange", "--"),
-                    (_fail_t, "tab:red", ":"),
-                    (-_fail_t, "tab:red", ":"),
-                ]:
-                    ax.axhline(_val, color=_c, lw=0.8, ls=_ls, zorder=0)
-                if col == 0:
-                    ax.set_ylabel(label)
-                    ax.legend(loc="upper right", framealpha=0.8)
-                else:
-                    ax.tick_params(labelleft=False)
-                date_axis(ax)
-                ax.tick_params(axis="x")
-                return
-
-            data = ds[vname].values.astype(float)
-            t, d = time[mask], data[mask]
-            if len(t) < 2:
-                ax.set_visible(False)
-                return
-            ax.plot(t, d, color=color, linewidth=0.6, zorder=1)
-            ax.scatter(t, d, s=3, color=color, zorder=2, linewidths=0)
-            if "velocity" in vname and not invert:
-                ax.axhline(0, color="k", linewidth=0.4, linestyle="--", zorder=0)
-            if vname == "tilt":
-                ax.axhline(_suspect_t, color="tab:orange", lw=0.9, ls="--", zorder=2)
-                ax.axhline(_fail_t, color="tab:red", lw=0.9, ls="--", zorder=2)
-            # ylim for inverted variables is set from the outer loop using the
-            # combined range of both panels, so we do not set it here.
-            all_flags = marker_flags(ds, vname) if show_qc else None
-            if all_flags is not None:
-                flags = all_flags[mask]
-                for fval, mkw in QC_MARKER.items():
-                    m2 = flags == fval
-                    if m2.any():
-                        ax.scatter(t[m2], d[m2], **mkw)
-            if col == 0:
-                ax.set_ylabel(label)
-            else:
-                ax.tick_params(labelleft=False)
-            date_axis(ax)
-            ax.tick_params(axis="x")
-
-        # Normalise vlines to numpy datetime64[ns] upfront.
-        # Use pandas.Timestamp as an intermediate because it handles Python
-        # datetime objects, ISO strings, and pandas.Timestamp objects uniformly.
-        import pandas as _pd
-
-        _vlines_ns: list = []
-        for _vt, _vc, _vl in vlines or []:
-            try:
-                _ts = _pd.Timestamp(_vt)
-                if _ts.tzinfo is not None:
-                    _ts = _ts.tz_convert("UTC").tz_localize(None)
-                _vlines_ns.append((_ts.to_datetime64(), _vc, _vl))
-            except (ValueError, TypeError):
-                pass
-
-        def _draw_vlines(
-            ax: plt.Axes,
-            t_lo: np.datetime64,
-            t_hi: np.datetime64,
-            first_row: bool,
-        ) -> None:
-            """Draw vertical marker lines that fall inside [t_lo, t_hi]."""
-            for _vt, _vc, _vl in _vlines_ns:
-                if _vt < t_lo or _vt > t_hi:
-                    continue
-                ax.axvline(_vt, color=_vc, lw=1.2, ls="--", zorder=-1)
-                if first_row:
-                    ax.text(
-                        _vt,
-                        1.0,
-                        f" {_vl}",
-                        transform=ax.get_xaxis_transform(),
-                        rotation=90,
-                        va="bottom",
-                        ha="left",
-                        color=_vc,
-                        zorder=5,
-                        clip_on=False,
-                    )
-
-        # X-axis bounds: always based on stage2/3 data.  Add 1 h of padding
-        # before the stage2/3 start (left panel) and after the stage2/3 end
-        # (right panel) so that any stage1 grey data in those margins is visible.
-        # This makes each window effectively 7 h wide (1 h pad + 6 h of record).
-        _one_hour = np.timedelta64(3600, "s")
-        _t_start_lo = time[0] - _one_hour
-        _t_start_hi = time[start_mask][-1] if start_mask.any() else time[0]
-        _t_end_lo = time[end_mask][0] if end_mask.any() else time[-1]
-        _t_end_hi = time[-1] + _one_hour
-
-        # Stage1 masks: select stage1 samples within the expanded x windows so the
-        # grey trace fills the 1 h margins but never triggers axes auto-rescaling.
-        if time1 is not None:
-            start_mask1 = (time1 >= _t_start_lo) & (time1 <= _t_start_hi)
-            end_mask1 = (time1 >= _t_end_lo) & (time1 <= _t_end_hi)
-
-        def _plot_grey(
-            ax: plt.Axes,
-            vname: str,
-            mask: np.ndarray,
-        ) -> None:
-            """Plot stage1 reference data as a light-grey background trace."""
-            if ds1 is None or time1 is None:
-                return
-            # _pitch_roll_combo is synthetic: read pitch and roll from ds1 by name.
-            if vname == "_pitch_roll_combo":
-                for _v in ("pitch", "roll"):
-                    if _v not in ds1.data_vars:
-                        continue
-                    _t1 = time1[mask]
-                    _d1 = ds1[_v].values.astype(float)[mask]
-                    if len(_t1) < 2:
-                        continue
-                    ax.plot(_t1, _d1, color="#cccccc", lw=0.5, zorder=0)
-                    ax.scatter(_t1, _d1, s=2, color="#cccccc", zorder=0, linewidths=0)
-                return
-            if vname not in ds1.data_vars:
-                return
-            _u1 = ds1[vname].attrs.get("units", "").strip()
-            _u2 = ds[vname].attrs.get("units", "").strip()
-            # Skip when units differ (e.g. raw S/m conductivity in stage 1 vs canonical
-            # mS cm-1 later): the grey trace would be on an incompatible scale.
-            if _u1 and _u2 and _u1 != _u2:
-                return
-            data1 = ds1[vname].values.astype(float)
-            t1, d1 = time1[mask], data1[mask]
-            if len(t1) < 2:
-                return
-            ax.plot(t1, d1, color="#cccccc", lw=0.5, zorder=0)
-            ax.scatter(t1, d1, s=2, color="#cccccc", zorder=0, linewidths=0)
-
-        for row_i, (vname, label, color, invert) in enumerate(panels):
-            ax_l = fig.add_subplot(gs[row_i, 0])
-            ax_r = fig.add_subplot(gs[row_i, 1], sharey=ax_l)
+        for row, panel in enumerate(panels):
+            vname, invert = panel[0], panel[3]
+            ax_left = fig.add_subplot(grid[row, 0])
+            ax_right = fig.add_subplot(grid[row, 1], sharey=ax_left)
             # Grey stage1 background drawn before the coloured primary data.
-            if start_mask1 is not None:
-                _plot_grey(ax_l, vname, start_mask1)
-            if end_mask1 is not None:
-                _plot_grey(ax_r, vname, end_mask1)
-            _plot_panel(ax_l, vname, label, color, invert, start_mask, 0)
-            _plot_panel(ax_r, vname, label, color, invert, end_mask, 1)
-            # For inverted variables (pressure), set the shared y-axis from the
-            # combined range of both panels so neither panel clips the other's data.
-            # Use stage2/3 data only — stage1 bench pressure (≈ 0) must not expand
-            # the y-axis and squish the deployment-depth view.
+            _draw_stage1_trace(ax_left, ds, stage1, vname, (start_lo, start_hi))
+            _draw_stage1_trace(ax_right, ds, stage1, vname, (end_lo, end_hi))
+            _draw_window_panel(ax_left, ds, time, panel, start_mask, 0, show_qc, tilt)
+            _draw_window_panel(ax_right, ds, time, panel, end_mask, 1, show_qc, tilt)
             if invert and vname in ds.data_vars:
-                _d_both = np.concatenate(
-                    [
-                        ds[vname].values.astype(float)[start_mask],
-                        ds[vname].values.astype(float)[end_mask],
-                    ]
-                )
-                _d_both = _d_both[np.isfinite(_d_both)]
-                if _d_both.size:
-                    _lo_c, _hi_c = float(_d_both.min()), float(_d_both.max())
-                    _pad_c = max((_hi_c - _lo_c) * 0.1, 0.5)
-                    ax_l.set_ylim(_hi_c + _pad_c, _lo_c - _pad_c)
-            # Explicit x-axis limits (from stage1 if available, else stage2/3).
-            ax_l.set_xlim(_t_start_lo, _t_start_hi)
-            ax_r.set_xlim(_t_end_lo, _t_end_hi)
-            _draw_vlines(ax_l, _t_start_lo, _t_start_hi, row_i == 0)
-            _draw_vlines(ax_r, _t_end_lo, _t_end_hi, row_i == 0)
-            ax_r.yaxis.tick_right()
-            ax_r.yaxis.set_label_position("right")
-            if row_i == 0:
-                plot_title(ax_l, f"First {hours} h")
-                plot_title(ax_r, f"Last {hours} h")
+                _set_shared_ylim(ax_left, ds[vname].values, start_mask, end_mask)
+            ax_left.set_xlim(start_lo, start_hi)
+            ax_right.set_xlim(end_lo, end_hi)
+            _draw_markers(ax_left, markers, start_lo, start_hi, row == 0)
+            _draw_markers(ax_right, markers, end_lo, end_hi, row == 0)
+            ax_right.yaxis.tick_right()
+            ax_right.yaxis.set_label_position("right")
+            if row == 0:
+                plot_title(ax_left, f"First {hours} h")
+                plot_title(ax_right, f"Last {hours} h")
 
         figure_title(
             fig,
@@ -1050,8 +856,205 @@ def draw_windows(  # noqa: C901
         return fig
     finally:
         ds.close()
-        if ds1 is not None:
-            ds1.close()
+        if stage1 is not None:
+            stage1.close()
+
+
+def _panel_heights(panels: list[tuple]) -> list[float]:
+    """Return each panel's height in inches: compact for flags and tilt, full otherwise."""
+    return [
+        _COMPACT_PANEL_HEIGHT if vname in _COMPACT_PANEL_VARS else _PANEL_HEIGHT
+        for vname, *_ in panels
+    ]
+
+
+def _read_stage1(stage1_nc: PathLike) -> xr.Dataset | None:
+    """Return the stage-1 record drawn behind the windows, or None if it cannot be read."""
+    try:
+        return as_dataset(stage1_nc)
+    except (OSError, KeyError, ValueError) as exc:
+        logger.warning(
+            "%s: stage-1 record not drawn, cannot be read (%s)",
+            Path(stage1_nc).name,
+            exc,
+        )
+        return None
+
+
+def _parse_vlines(vlines: list | None) -> list:
+    """Return the marker lines with their times as ``datetime64[ns]``; unreadable times are skipped."""
+    # pandas.Timestamp reads datetime objects, ISO strings and Timestamps alike.
+    import pandas as pd
+
+    markers = []
+    for when, color, label in vlines or []:
+        try:
+            stamp = pd.Timestamp(when)
+            if stamp.tzinfo is not None:
+                stamp = stamp.tz_convert("UTC").tz_localize(None)
+            markers.append((stamp.to_datetime64(), color, label))
+        except (ValueError, TypeError):
+            pass
+    return markers
+
+
+def _window_bounds(
+    time: np.ndarray, start_mask: np.ndarray, end_mask: np.ndarray
+) -> tuple[np.datetime64, np.datetime64, np.datetime64, np.datetime64]:
+    """Return the x limits of the two windows, with 1 h before the start and after the end."""
+    # The margins show any stage-1 record beyond the trimmed one.
+    one_hour = np.timedelta64(3600, "s")
+    start_hi = time[start_mask][-1] if start_mask.any() else time[0]
+    end_lo = time[end_mask][0] if end_mask.any() else time[-1]
+    return time[0] - one_hour, start_hi, end_lo, time[-1] + one_hour
+
+
+def _draw_pitch_roll(
+    ax: plt.Axes,
+    ds: xr.Dataset,
+    time: np.ndarray,
+    tilt: tuple[float, float],
+    mask: np.ndarray | slice = slice(None),
+    *,
+    dots: bool = False,
+) -> None:
+    """Draw pitch and roll, with the suspect and fail tilt limits either side of zero."""
+    for name, color in (("pitch", "tab:purple"), ("roll", "#8B4513")):
+        if name not in ds.data_vars:
+            continue
+        values = ds[name].values.astype(float)[mask]
+        ax.plot(time, values, color=color, lw=0.6, label=name, zorder=1)
+        if dots:
+            ax.scatter(time, values, s=3, color=color, zorder=2, linewidths=0)
+    suspect, fail = tilt
+    for value, color, style in (
+        (suspect, "tab:orange", "--"),
+        (-suspect, "tab:orange", "--"),
+        (fail, "tab:red", ":"),
+        (-fail, "tab:red", ":"),
+    ):
+        ax.axhline(value, color=color, lw=0.8, ls=style, zorder=0)
+
+
+def _draw_window_panel(
+    ax: plt.Axes,
+    ds: xr.Dataset,
+    time: np.ndarray,
+    panel: tuple,
+    mask: np.ndarray,
+    column: int,
+    show_qc: bool,
+    tilt: tuple[float, float],
+) -> None:
+    """Draw one variable's window, with its QC markers; hide the axes when it has under two samples."""
+    from .primitives import date_axis
+
+    vname, label, color, invert = panel
+    window_time = time[mask]
+    if len(window_time) < 2:
+        ax.set_visible(False)
+        return
+    if vname == "_pitch_roll_combo":
+        _draw_pitch_roll(ax, ds, window_time, tilt, mask, dots=True)
+    else:
+        values = ds[vname].values.astype(float)[mask]
+        ax.plot(window_time, values, color=color, linewidth=0.6, zorder=1)
+        ax.scatter(window_time, values, s=3, color=color, zorder=2, linewidths=0)
+        if "velocity" in vname and not invert:
+            ax.axhline(0, color="k", linewidth=0.4, linestyle="--", zorder=0)
+        if vname == "tilt":
+            ax.axhline(tilt[0], color="tab:orange", lw=0.9, ls="--", zorder=2)
+            ax.axhline(tilt[1], color="tab:red", lw=0.9, ls="--", zorder=2)
+        # An inverted variable's limits come from both windows (_set_shared_ylim).
+        flags = marker_flags(ds, vname) if show_qc else None
+        if flags is not None:
+            flags = flags[mask]
+            for flag, style in QC_MARKER.items():
+                flagged = flags == flag
+                if flagged.any():
+                    ax.scatter(window_time[flagged], values[flagged], **style)
+    if column == 0:
+        ax.set_ylabel(label)
+        if vname == "_pitch_roll_combo":
+            ax.legend(loc="upper right", framealpha=0.8)
+    else:
+        ax.tick_params(labelleft=False)
+    date_axis(ax)
+    ax.tick_params(axis="x")
+
+
+def _draw_stage1_trace(
+    ax: plt.Axes,
+    ds: xr.Dataset,
+    stage1: xr.Dataset | None,
+    vname: str,
+    bounds: tuple[np.datetime64, np.datetime64],
+) -> None:
+    """Draw the stage-1 record of *vname* between *bounds* as a light-grey trace."""
+    if stage1 is None:
+        return
+    # Selected by the window bounds, so the trace fills the 1 h margins but never
+    # rescales the axes.
+    time1 = stage1["time"].values
+    mask = (time1 >= bounds[0]) & (time1 <= bounds[1])
+    time1 = time1[mask]
+    if len(time1) < 2:
+        return
+    # The pitch + roll panel is synthetic: read pitch and roll by name.
+    names = ("pitch", "roll") if vname == "_pitch_roll_combo" else (vname,)
+    for name in names:
+        if name not in stage1.data_vars:
+            continue
+        # Units that differ (raw S/m conductivity at stage 1 against mS cm-1 later)
+        # would put the grey trace on another scale.
+        units1 = stage1[name].attrs.get("units", "").strip()
+        units = ds[name].attrs.get("units", "").strip() if name in ds.data_vars else ""
+        if vname != "_pitch_roll_combo" and units1 and units and units1 != units:
+            continue
+        values = stage1[name].values.astype(float)[mask]
+        ax.plot(time1, values, color="#cccccc", lw=0.5, zorder=0)
+        ax.scatter(time1, values, s=2, color="#cccccc", zorder=0, linewidths=0)
+
+
+def _set_shared_ylim(
+    ax: plt.Axes, values: np.ndarray, start_mask: np.ndarray, end_mask: np.ndarray
+) -> None:
+    """Set an inverted y axis (pressure) from both windows' values, padded by 10 %."""
+    # Stage-1 bench pressure (about 0) is left out, so it cannot squash the view.
+    values = values.astype(float)
+    both = np.concatenate([values[start_mask], values[end_mask]])
+    both = both[np.isfinite(both)]
+    if both.size:
+        low, high = float(both.min()), float(both.max())
+        pad = max((high - low) * 0.1, 0.5)
+        ax.set_ylim(high + pad, low - pad)
+
+
+def _draw_markers(
+    ax: plt.Axes,
+    markers: list,
+    t_lo: np.datetime64,
+    t_hi: np.datetime64,
+    first_row: bool,
+) -> None:
+    """Draw the marker lines inside [*t_lo*, *t_hi*]; label them on the first row only."""
+    for when, color, label in markers:
+        if when < t_lo or when > t_hi:
+            continue
+        ax.axvline(when, color=color, lw=1.2, ls="--", zorder=-1)
+        if first_row:
+            ax.text(
+                when,
+                1.0,
+                f" {label}",
+                transform=ax.get_xaxis_transform(),
+                rotation=90,
+                va="bottom",
+                ha="left",
+                color=color,
+                zorder=5,
+                clip_on=False,
+            )
 
 
 def draw_data_histogram(  # noqa: C901

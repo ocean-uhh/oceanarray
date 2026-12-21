@@ -26,10 +26,9 @@ from ..plotters.current import (
 )
 from ..plotters.diagnostic import (
     _CANONICAL_PANELS,  # noqa: F401  (re-exported for callers/tests)
-    _COMPACT_PANEL_HEIGHT,
-    _COMPACT_PANEL_VARS,
-    _PANEL_HEIGHT,
+    _draw_pitch_roll,
     _instrument_panels,
+    _panel_heights,
     draw_data_histogram,
     draw_instrument_spacing,
     draw_velocity_iqr_profile,
@@ -178,10 +177,7 @@ def _draw_instrument_panels(  # noqa: C901
 
     with plt.style.context(str(params.MPLSTYLE)):
         nrows = len(panels)
-        height_ratios = [
-            _COMPACT_PANEL_HEIGHT if vname in _COMPACT_PANEL_VARS else _PANEL_HEIGHT
-            for vname, *_ in panels
-        ]
+        height_ratios = _panel_heights(panels)
         fig, axs = plt.subplots(
             nrows,
             1,
@@ -197,32 +193,7 @@ def _draw_instrument_panels(  # noqa: C901
         for ax, (vname, label, color, invert) in zip(axs, panels, strict=False):
             grid_despine(ax)
             if vname == "_pitch_roll_combo":
-                _suspect_t, _fail_t = tilt_limits(ds)
-                if "pitch" in ds.data_vars:
-                    ax.plot(
-                        time,
-                        ds["pitch"].values.astype(float),
-                        color="tab:purple",
-                        lw=0.6,
-                        label="pitch",
-                        zorder=1,
-                    )
-                if "roll" in ds.data_vars:
-                    ax.plot(
-                        time,
-                        ds["roll"].values.astype(float),
-                        color="#8B4513",
-                        lw=0.6,
-                        label="roll",
-                        zorder=1,
-                    )
-                for _val, _c, _ls in [
-                    (_suspect_t, "tab:orange", "--"),
-                    (-_suspect_t, "tab:orange", "--"),
-                    (_fail_t, "tab:red", ":"),
-                    (-_fail_t, "tab:red", ":"),
-                ]:
-                    ax.axhline(_val, color=_c, lw=0.8, ls=_ls, zorder=0)
+                _draw_pitch_roll(ax, ds, time, tilt_limits(ds))
                 ax.set_ylabel(label)
                 ax.legend(loc="upper right", framealpha=0.8)
                 continue
