@@ -618,6 +618,10 @@ becomes keyword-only, positional calls keep working, and
 arguments after the first become keyword-only, the decorator
 ``_deprecated.keyword_only`` reads an old positional call in the old order, and
 an old keyword, with one warning (``<function>(positional arguments)``).
+A deprecated function's docstring is one line: what it does, the release that
+deprecates it, the release that removes it and the replacement, with no
+Parameters section (``Draw a section panel (deprecated in 0.8.0, removed in
+0.9.0); use :func:`plot_section`.``).
 
 .. code-block:: python
 
