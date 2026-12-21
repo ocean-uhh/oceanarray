@@ -25,7 +25,11 @@ from typing import Any
 import pytest
 import xarray as xr
 
-FUNCTIONS = ("oceanarray.pipeline.stack:stack", "oceanarray.pipeline.concat:concat")
+FUNCTIONS = (
+    "oceanarray.pipeline.stack:stack",
+    "oceanarray.pipeline.concat:concat",
+    "oceanarray.mooring.validation:_validate_mooring",
+)
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?")
 
 
@@ -83,22 +87,29 @@ class Recorder:
             path = self.folder / f"{stem}.pkl"
             if isinstance(result, xr.Dataset):
                 self._record(path, _normalized(result), stem)
+            elif isinstance(result, list):
+                self._record(path, list(result), stem)
             return result
 
         return wrapper
 
-    def _record(self, path: Path, ds: xr.Dataset, stem: str) -> None:
+    def _record(self, path: Path, result: xr.Dataset | list, stem: str) -> None:
+        loaded = result.load() if isinstance(result, xr.Dataset) else result
         if self.mode == "save":
-            path.write_bytes(pickle.dumps(ds.load()))
+            path.write_bytes(pickle.dumps(loaded))
             return
         if not path.exists():
             self.missing.append(stem)
             return
         self.consumed.add(stem)
-        expected = _normalized(pickle.loads(path.read_bytes()))
+        expected = pickle.loads(path.read_bytes())
         self.n_compared += 1
+        if isinstance(loaded, list):
+            if loaded != expected:
+                self.failures.append(f"{stem}\nbranch: {loaded}\nmain: {expected}")
+            return
         try:
-            xr.testing.assert_identical(ds.load(), expected)
+            xr.testing.assert_identical(loaded, _normalized(expected))
         except AssertionError as exc:
             self.failures.append(f"{stem}\n{exc}")
 

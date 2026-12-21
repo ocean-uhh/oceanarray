@@ -963,6 +963,8 @@ The rest:
        - a base64 PNG for a page (``_b64s`` for a list)
      * - ``_has_<what>``, ``_is_<what>``
        - a bool
+     * - ``_check_<what>(…)``
+       - a list of problems found (empty when there are none)
      * - ``_apply_<what>(ds, …)``
        - the dataset after one processing step
      * - ``_add_<what>(…)``
