@@ -26,9 +26,9 @@ from ..plotters.current import (
 )
 from ..plotters.diagnostic import (
     _CANONICAL_PANELS,  # noqa: F401  (re-exported for callers/tests)
+    _draw_pitch_roll,
     _instrument_panels,
     _panel_heights,
-    _plot_pitch_roll,
     draw_data_histogram,
     draw_instrument_spacing,
     draw_velocity_iqr_profile,
@@ -193,7 +193,7 @@ def _draw_instrument_panels(  # noqa: C901
         for ax, (vname, label, color, invert) in zip(axs, panels, strict=False):
             grid_despine(ax)
             if vname == "_pitch_roll_combo":
-                _plot_pitch_roll(ax, ds, time, tilt_limits(ds))
+                _draw_pitch_roll(ax, ds, time, tilt_limits(ds))
                 ax.set_ylabel(label)
                 ax.legend(loc="upper right", framealpha=0.8)
                 continue

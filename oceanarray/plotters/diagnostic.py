@@ -835,8 +835,8 @@ def draw_windows(
             # Grey stage1 background drawn before the coloured primary data.
             _draw_stage1_trace(ax_left, ds, stage1, vname, (start_lo, start_hi))
             _draw_stage1_trace(ax_right, ds, stage1, vname, (end_lo, end_hi))
-            _plot_window_panel(ax_left, ds, time, panel, start_mask, 0, show_qc, tilt)
-            _plot_window_panel(ax_right, ds, time, panel, end_mask, 1, show_qc, tilt)
+            _draw_window_panel(ax_left, ds, time, panel, start_mask, 0, show_qc, tilt)
+            _draw_window_panel(ax_right, ds, time, panel, end_mask, 1, show_qc, tilt)
             if invert and vname in ds.data_vars:
                 _set_shared_ylim(ax_left, ds[vname].values, start_mask, end_mask)
             ax_left.set_xlim(start_lo, start_hi)
@@ -909,7 +909,7 @@ def _window_bounds(
     return time[0] - one_hour, start_hi, end_lo, time[-1] + one_hour
 
 
-def _plot_pitch_roll(
+def _draw_pitch_roll(
     ax: plt.Axes,
     ds: xr.Dataset,
     time: np.ndarray,
@@ -936,7 +936,7 @@ def _plot_pitch_roll(
         ax.axhline(value, color=color, lw=0.8, ls=style, zorder=0)
 
 
-def _plot_window_panel(
+def _draw_window_panel(
     ax: plt.Axes,
     ds: xr.Dataset,
     time: np.ndarray,
@@ -955,7 +955,7 @@ def _plot_window_panel(
         ax.set_visible(False)
         return
     if vname == "_pitch_roll_combo":
-        _plot_pitch_roll(ax, ds, window_time, tilt, mask, dots=True)
+        _draw_pitch_roll(ax, ds, window_time, tilt, mask, dots=True)
     else:
         values = ds[vname].values.astype(float)[mask]
         ax.plot(window_time, values, color=color, linewidth=0.6, zorder=1)
