@@ -81,55 +81,7 @@ def pcolormesh_panel(
     *,
     data: np.ndarray | None = None,
 ) -> Any:
-    """Draw one (pressure × time) field on *ax* with a discrete colorbar and inverted pressure axis.
-
-    .. deprecated:: 0.8.0
-        Removed in 0.9.0. Draw through
-        :func:`~oceanarray.plotters.section_panels.plot_section` and label with
-        :func:`~oceanarray.plotters.colorbars.label_colorbar`, the figure function
-        owning the pressure axis and title.
-
-    Parameters
-    ----------
-    fig, ax : matplotlib.figure.Figure, matplotlib.axes.Axes
-        Target figure and axes.
-    values : numpy.ndarray
-        Field on ``(pressure, time)``.
-    time, pressure : numpy.ndarray
-        Time and pressure (dbar) coordinates.
-    title : str
-        Panel title.
-    units : str, optional
-        Unit above the colorbar when no *cb_label* is given.
-    cmap : str, optional
-        Colormap name.
-    style : {"pcolormesh", "contourf"}, optional
-        Drawing style.
-    vmin, vmax : float, optional
-        Colour limits; default percentiles of *values*.
-    n : int, optional
-        Target number of colorbar levels.
-    cb_label : str, optional
-        Explicit colorbar side label.
-    title_loc : str, optional
-        Title alignment.
-    date_fmt : bool, optional
-        Apply :func:`date_axis` (False for all but the last stacked panel).
-    edges : tuple of numpy.ndarray, optional
-        ``(time edges, pressure edges)``, one longer than the coordinates
-        (pcolormesh only).
-    cax : matplotlib.axes.Axes, optional
-        Pre-placed colorbar axes; default beside *ax*.
-    extend : {"neither", "both", "min", "max"}, optional
-        Colorbar ends for values beyond the limits.
-    data : numpy.ndarray, optional
-        Deprecated name of *values*; removed in 0.8.0.
-
-    Returns
-    -------
-    matplotlib.collections.Collection
-        The pcolormesh / contourf artist.
-    """
+    """Draw a section panel (deprecated in 0.8.0, removed in 0.9.0); use :func:`~oceanarray.plotters.section_panels.plot_section` with :func:`~oceanarray.plotters.colorbars.label_colorbar`."""
     _deprecated.warn("oceanarray.plotters.primitives.pcolormesh_panel")
     values = _deprecated.resolve_keyword(
         "oceanarray.plotters.primitives.pcolormesh_panel(data=)",

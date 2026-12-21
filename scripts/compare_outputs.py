@@ -1,10 +1,11 @@
-"""Compare what ``stack()`` and ``concat()`` return before and after a refactor.
+"""Compare what ``stack()``, ``concat()`` and ``_validate_mooring()`` return before and after a refactor.
 
 Temporary: kept while the pipeline giants are split, then deleted.
 
 Run the test suite once on ``main`` with ``--save`` and once on the branch with
 ``--compare``. Every call the tests make is recorded by test and call number;
-values that change with the clock are left out (see ``_normalized``).
+datasets are compared with ``xr.testing.assert_identical`` and validation issues
+with ``==``; values that change with the clock are left out (see ``_normalized``).
 
     python scripts/compare_outputs.py --save /tmp/outputs-main
     python scripts/compare_outputs.py --compare /tmp/outputs-main
@@ -25,7 +26,11 @@ from typing import Any
 import pytest
 import xarray as xr
 
-FUNCTIONS = ("oceanarray.pipeline.stack:stack", "oceanarray.pipeline.concat:concat")
+FUNCTIONS = (
+    "oceanarray.pipeline.stack:stack",
+    "oceanarray.pipeline.concat:concat",
+    "oceanarray.mooring.validation:_validate_mooring",
+)
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?")
 
 
@@ -83,22 +88,29 @@ class Recorder:
             path = self.folder / f"{stem}.pkl"
             if isinstance(result, xr.Dataset):
                 self._record(path, _normalized(result), stem)
+            elif isinstance(result, list):
+                self._record(path, list(result), stem)
             return result
 
         return wrapper
 
-    def _record(self, path: Path, ds: xr.Dataset, stem: str) -> None:
+    def _record(self, path: Path, result: xr.Dataset | list, stem: str) -> None:
+        loaded = result.load() if isinstance(result, xr.Dataset) else result
         if self.mode == "save":
-            path.write_bytes(pickle.dumps(ds.load()))
+            path.write_bytes(pickle.dumps(loaded))
             return
         if not path.exists():
             self.missing.append(stem)
             return
         self.consumed.add(stem)
-        expected = _normalized(pickle.loads(path.read_bytes()))
+        expected = pickle.loads(path.read_bytes())
         self.n_compared += 1
+        if isinstance(loaded, list):
+            if loaded != expected:
+                self.failures.append(f"{stem}\nbranch: {loaded}\nmain: {expected}")
+            return
         try:
-            xr.testing.assert_identical(ds.load(), expected)
+            xr.testing.assert_identical(loaded, _normalized(expected))
         except AssertionError as exc:
             self.failures.append(f"{stem}\n{exc}")
 

@@ -105,6 +105,8 @@ RECOMMENDED_MOORING_KEYS = ["deployment_time", "recovery_time"]
 # with nothing (the nav current-key clash is already handled in ``reports/_navs.py``).
 _RESERVED_SERIALS = frozenset({"stack", "grid"})
 
+CLOCK_PAIR_KEYS = ("computer_clock_at_recovery", "instrument_clock_at_recovery")
+
 
 def check_depth_key(
     entry: dict[str, Any], waterdepth: Any = None
@@ -270,15 +272,43 @@ def _check_name(
     return issues
 
 
-def _validate_mooring(  # noqa: C901
+def _validate_mooring(
     data: object, *, dir_name: str | None = None, file_stem: str | None = None
 ) -> list[ValidationIssue]:
     """Validate a parsed mooring configuration mapping."""
-    issues: list[ValidationIssue] = []
-
     if not isinstance(data, dict):
         return [ValidationIssue("ERROR", "YAML root must be a mapping")]
 
+    issues = _check_mooring_keys(data, dir_name, file_stem)
+    entries, inline_entries = _instrument_entries(data)
+    if not entries:
+        issues.append(
+            ValidationIssue(
+                "WARNING",
+                "No instruments found under 'clamp', 'instruments', or 'inline'",
+            )
+        )
+        return issues
+
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        prefix = f"[serial {entry.get('serial', f'index {index}')}]"
+        is_inline = entry.get("source") == "inline" or entry in inline_entries
+        issues.extend(_check_entry_names(entry, index, prefix, is_inline))
+        issues.extend(_check_entry_placement(entry, prefix, data.get("waterdepth")))
+        issues.extend(_check_entry_clock(entry, prefix))
+
+    issues.extend(_drift_outliers(entries))
+    issues.extend(_check_serials(entries))
+    return issues
+
+
+def _check_mooring_keys(
+    data: dict, dir_name: str | None, file_stem: str | None
+) -> list[ValidationIssue]:
+    """Return the issues with the mooring-level keys and the mooring's name."""
+    issues: list[ValidationIssue] = []
     # Check required mooring-level keys. Only what cannot be processed without is
     # required (``name`` builds every filename; ``waterdepth`` is in no record).
     for key in REQUIRED_MOORING_KEYS:
@@ -286,8 +316,8 @@ def _validate_mooring(  # noqa: C901
             issues.append(ValidationIssue("ERROR", f"Missing required key: '{key}'"))
     # A non-numeric or blank waterdepth (the init template, "unknown") is left to
     # the depth-key WARNING; only a number at or below zero is wrong here.
-    v = _as_metres(data.get("waterdepth"))
-    if v is not None and v <= 0:
+    waterdepth = _as_metres(data.get("waterdepth"))
+    if waterdepth is not None and waterdepth <= 0:
         issues.append(
             ValidationIssue(
                 "ERROR",
@@ -321,321 +351,316 @@ def _validate_mooring(  # noqa: C901
         )
 
     issues.extend(_check_name(data.get("name"), dir_name, file_stem))
+    return issues
 
-    # Validate instrument list (supports both 'clamp' and legacy 'instruments').
-    # Also validate inline hardware entries that carry instrument data.
-    instrument_list = data.get("clamp", data.get("instruments", []))
-    inline_list = data.get("inline", [])
-    inline_instruments = [
-        e
-        for e in inline_list
-        if isinstance(e, dict)
-        and "instrument" in e
-        and (e.get("filename") or e.get("skip"))
+
+def _instrument_entries(data: dict) -> tuple[list, list[dict]]:
+    """Return the instrument entries to check, and the inline ones among them."""
+    # The instrument list ('clamp', or the legacy 'instruments') plus the inline
+    # hardware entries that carry instrument data.
+    instruments = data.get("clamp", data.get("instruments", []))
+    inline_entries = [
+        entry
+        for entry in data.get("inline", [])
+        if isinstance(entry, dict)
+        and "instrument" in entry
+        and (entry.get("filename") or entry.get("skip"))
     ]
-    combined_list = list(instrument_list) + inline_instruments
+    return list(instruments) + inline_entries, inline_entries
 
-    if not combined_list:
+
+def _check_entry_names(
+    entry: dict, index: int, prefix: str, is_inline: bool
+) -> list[ValidationIssue]:
+    """Return the issues with one entry's serial, instrument, file type and filename."""
+    issues: list[ValidationIssue] = []
+    serial = str(entry.get("serial", f"index {index}"))
+    instrument = entry.get("instrument")
+    file_type = entry.get("file_type")
+    filename = entry.get("filename")
+
+    illegal = set(re.findall(r"[^\w\-]", serial))
+    if illegal == {"*"}:
         issues.append(
             ValidationIssue(
                 "WARNING",
-                "No instruments found under 'clamp', 'instruments', or 'inline'",
+                f"{prefix} serial='{serial}' carries a `*` marker — it is kept in the "
+                f"mooring diagram and stripped from filenames and nav labels (as today).",
             )
         )
-        return issues
-
-    for i, entry in enumerate(combined_list):
-        if not isinstance(entry, dict):
-            continue
-
-        serial = entry.get("serial", f"index {i}")
-        prefix = f"[serial {serial}]"
-
-        instrument = entry.get("instrument")
-        file_type = entry.get("file_type")
-        filename = entry.get("filename")
-
-        serial_str = str(serial)
-        illegal = set(re.findall(r"[^\w\-]", serial_str))
-        if illegal == {"*"}:
-            issues.append(
-                ValidationIssue(
-                    "WARNING",
-                    f"{prefix} serial='{serial_str}' carries a `*` marker — it is kept in the "
-                    f"mooring diagram and stripped from filenames and nav labels (as today).",
-                )
+    elif illegal:
+        issues.append(
+            ValidationIssue(
+                "WARNING",
+                f"{prefix} serial='{serial}' contains characters illegal in filenames "
+                f"(e.g. '*') — they will be stripped automatically when constructing output filenames",
             )
-        elif illegal:
-            issues.append(
-                ValidationIssue(
-                    "WARNING",
-                    f"{prefix} serial='{serial_str}' contains characters illegal in filenames "
-                    f"(e.g. '*') — they will be stripped automatically when constructing output filenames",
-                )
-            )
+        )
 
-        # Fragile serial parsing for inline instruments with compound serials.
-        # extract_inline_instruments splits on the first comma and uses the first
-        # token as the instrument serial.  Warn so operators can verify the ordering.
-        if (
-            entry.get("source") == "inline" or entry in inline_instruments
-        ) and "," in serial_str:
-            parts = [p.strip() for p in serial_str.split(",")]
-            issues.append(
-                ValidationIssue(
-                    "WARNING",
-                    f"{prefix} inline serial='{serial_str}' contains a comma — "
-                    f"the first token '{parts[0]}' will be used as the instrument serial "
-                    f"and '{', '.join(parts[1:])}' stored as beacon_id.  "
-                    f"Confirm the instrument serial comes first.",
-                )
+    # Fragile serial parsing for inline instruments with compound serials.
+    # extract_inline_instruments splits on the first comma and uses the first
+    # token as the instrument serial.  Warn so operators can verify the ordering.
+    if is_inline and "," in serial:
+        parts = [part.strip() for part in serial.split(",")]
+        issues.append(
+            ValidationIssue(
+                "WARNING",
+                f"{prefix} inline serial='{serial}' contains a comma — "
+                f"the first token '{parts[0]}' will be used as the instrument serial "
+                f"and '{', '.join(parts[1:])}' stored as beacon_id.  "
+                f"Confirm the instrument serial comes first.",
             )
+        )
 
-        if instrument is None:
-            issues.append(
-                ValidationIssue("WARNING", f"{prefix} Missing 'instrument' field")
+    if instrument is None:
+        issues.append(
+            ValidationIssue("WARNING", f"{prefix} Missing 'instrument' field")
+        )
+    elif instrument in KNOWN_ALIASES:
+        correct = KNOWN_ALIASES[instrument]
+        issues.append(
+            ValidationIssue(
+                "ERROR",
+                f"{prefix} instrument='{instrument}' is deprecated — use '{correct}' instead",
             )
-        elif instrument in KNOWN_ALIASES:
-            correct = KNOWN_ALIASES[instrument]
-            issues.append(
-                ValidationIssue(
-                    "ERROR",
-                    f"{prefix} instrument='{instrument}' is deprecated — use '{correct}' instead",
-                )
+        )
+    elif not params.is_known_instrument_type(instrument):
+        issues.append(
+            ValidationIssue(
+                "WARNING",
+                f"{prefix} instrument='{instrument}' is not in the known list: "
+                f"{', '.join(sorted(params.KNOWN_INSTRUMENT_TYPES))}",
             )
-        elif not params.is_known_instrument_type(instrument):
-            issues.append(
-                ValidationIssue(
-                    "WARNING",
-                    f"{prefix} instrument='{instrument}' is not in the known list: "
-                    f"{', '.join(sorted(params.KNOWN_INSTRUMENT_TYPES))}",
-                )
-            )
+        )
 
-        if (
-            file_type is not None
-            and file_type not in VALID_FILE_TYPES
-            and file_type != "TBD"
-        ):
-            if file_type in params.DEPRECATED_FILE_TYPE_ALIASES:
-                canonical = params.DEPRECATED_FILE_TYPE_ALIASES[file_type]
-                issues.append(
-                    ValidationIssue(
-                        "WARNING",
-                        f"{prefix} file_type='{file_type}' is deprecated — use "
-                        f"'{canonical}' instead (it is remapped automatically for now)",
-                    )
-                )
-            elif file_type in UNSUPPORTED_FILE_TYPES:
-                issues.append(
-                    ValidationIssue(
-                        "ERROR",
-                        f"{prefix} file_type='{file_type}' is not supported: {UNSUPPORTED_FILE_TYPES[file_type]}",
-                    )
-                )
-            else:
-                issues.append(
-                    ValidationIssue(
-                        "WARNING",
-                        f"{prefix} file_type='{file_type}' is not recognised. "
-                        f"Known types: {', '.join(sorted(VALID_FILE_TYPES))}",
-                    )
-                )
+    issues.extend(_check_file_type(file_type, prefix))
 
-        if filename and not file_type:
-            issues.append(
-                ValidationIssue(
-                    "ERROR",
-                    f"{prefix} has 'filename' but no 'file_type'",
-                )
+    if filename and not file_type:
+        issues.append(
+            ValidationIssue("ERROR", f"{prefix} has 'filename' but no 'file_type'")
+        )
+
+    if not filename and not entry.get("skip"):
+        issues.append(
+            ValidationIssue(
+                "WARNING",
+                f"{prefix} instrument='{instrument}' has no 'filename' — not yet staged for processing",
             )
+        )
+    return issues
 
-        if not filename and not entry.get("skip"):
-            issues.append(
-                ValidationIssue(
-                    "WARNING",
-                    f"{prefix} instrument='{instrument}' has no 'filename' — not yet staged for processing",
-                )
+
+def _check_file_type(file_type: object, prefix: str) -> list[ValidationIssue]:
+    """Return the issue with one entry's file type, if it is not a known one."""
+    if file_type is None or file_type in VALID_FILE_TYPES or file_type == "TBD":
+        return []
+    if file_type in params.DEPRECATED_FILE_TYPE_ALIASES:
+        canonical = params.DEPRECATED_FILE_TYPE_ALIASES[file_type]
+        return [
+            ValidationIssue(
+                "WARNING",
+                f"{prefix} file_type='{file_type}' is deprecated — use "
+                f"'{canonical}' instead (it is remapped automatically for now)",
             )
-
-        if "stack" in entry and not isinstance(entry["stack"], bool):
-            issues.append(
-                ValidationIssue(
-                    "ERROR",
-                    f"{prefix} stack={entry['stack']!r} must be true or false",
-                )
+        ]
+    if file_type in UNSUPPORTED_FILE_TYPES:
+        return [
+            ValidationIssue(
+                "ERROR",
+                f"{prefix} file_type='{file_type}' is not supported: {UNSUPPORTED_FILE_TYPES[file_type]}",
             )
+        ]
+    return [
+        ValidationIssue(
+            "WARNING",
+            f"{prefix} file_type='{file_type}' is not recognised. "
+            f"Known types: {', '.join(sorted(VALID_FILE_TYPES))}",
+        )
+    ]
 
-        if filename and any(c in str(filename) for c in "*?["):
-            ok = (
-                str(instrument).lower() == "adcp"
-                and entry.get("file_type") == "rodb"
-                and re.fullmatch(r"[^*?\[]*_bin\*\.edt", str(filename))
+
+def _check_entry_placement(
+    entry: dict, prefix: str, waterdepth: object
+) -> list[ValidationIssue]:
+    """Return the issues with how one entry is read and placed: stack, files, orientation, height, depth."""
+    issues: list[ValidationIssue] = []
+    instrument = entry.get("instrument")
+    filename = entry.get("filename")
+
+    if "stack" in entry and not isinstance(entry["stack"], bool):
+        issues.append(
+            ValidationIssue(
+                "ERROR", f"{prefix} stack={entry['stack']!r} must be true or false"
             )
-            if not ok:
-                issues.append(
-                    ValidationIssue(
-                        "ERROR",
-                        f"{prefix} filename {filename!r}: a wildcard is only for an "
-                        "ADCP's RODB per-bin files, as <name>_bin*.edt",
-                    )
-                )
+        )
 
-        if (
+    if filename and any(char in str(filename) for char in "*?["):
+        is_adcp_bins = (
             str(instrument).lower() == "adcp"
-            and not entry.get("skip")
-            and str(entry.get("orientation", "")).lower() not in ("up", "down")
-        ):
+            and entry.get("file_type") == "rodb"
+            and re.fullmatch(r"[^*?\[]*_bin\*\.edt", str(filename))
+        )
+        if not is_adcp_bins:
             issues.append(
                 ValidationIssue(
                     "ERROR",
-                    f"{prefix} instrument='{instrument}' needs orientation: up or down "
-                    f"(got {entry.get('orientation')!r}); it is never assumed",
+                    f"{prefix} filename {filename!r}: a wildcard is only for an "
+                    "ADCP's RODB per-bin files, as <name>_bin*.edt",
                 )
             )
 
-        angle = entry.get("beam_angle_deg")
-        if angle is not None and not (
-            isinstance(angle, int | float)
-            and not isinstance(angle, bool)
-            and 0 < angle < 90
-        ):
-            issues.append(
-                ValidationIssue(
-                    "ERROR",
-                    f"{prefix} beam_angle_deg {angle!r}: expected degrees from the "
-                    "instrument axis, between 0 and 90",
-                )
+    if (
+        str(instrument).lower() == "adcp"
+        and not entry.get("skip")
+        and str(entry.get("orientation", "")).lower() not in ("up", "down")
+    ):
+        issues.append(
+            ValidationIssue(
+                "ERROR",
+                f"{prefix} instrument='{instrument}' needs orientation: up or down "
+                f"(got {entry.get('orientation')!r}); it is never assumed",
             )
-
-        # A stacked entry needs a height above bottom to be placed as a level. hab is
-        # filled from hab_bottom (down) / hab_top (up) by orientation; if that resolves
-        # to nothing the stack omits the instrument. An entry with no filename is already
-        # flagged above as not yet staged.
-        if (
-            filename
-            and not entry.get("skip")
-            and entry.get("stack", True) is not False
-            and _hab_as_written(entry) is None
-        ):
-            orientation = str(entry.get("orientation", "") or "").lower()
-            if orientation:
-                needed = "hab_top" if orientation in ("up", "upward") else "hab_bottom"
-                issues.append(
-                    ValidationIssue(
-                        "ERROR",
-                        f"{prefix} instrument='{instrument}' is '{orientation}'-looking "
-                        f"but has no '{needed}' (nor 'hab') — the stack cannot place it.",
-                    )
-                )
-            else:
-                issues.append(
-                    ValidationIssue(
-                        "WARNING",
-                        f"{prefix} instrument='{instrument}' has no 'hab' — the stack "
-                        f"will omit it; set hab, or stack: false",
-                    )
-                )
-
-        issues.extend(
-            issue._replace(message=f"{prefix} {issue.message}")
-            for issue in check_depth_key(entry, data.get("waterdepth"))
         )
 
-        # Clock correction field checks
-        has_comp = "computer_clock_at_recovery" in entry
-        has_inst = "instrument_clock_at_recovery" in entry
-        if has_comp != has_inst:
+    angle = entry.get("beam_angle_deg")
+    if angle is not None and not (
+        isinstance(angle, int | float)
+        and not isinstance(angle, bool)
+        and 0 < angle < 90
+    ):
+        issues.append(
+            ValidationIssue(
+                "ERROR",
+                f"{prefix} beam_angle_deg {angle!r}: expected degrees from the "
+                "instrument axis, between 0 and 90",
+            )
+        )
+
+    # A stacked entry needs a height above bottom to be placed as a level. hab is
+    # filled from hab_bottom (down) / hab_top (up) by orientation; if that resolves
+    # to nothing the stack omits the instrument. An entry with no filename is already
+    # flagged as not yet staged.
+    if (
+        filename
+        and not entry.get("skip")
+        and entry.get("stack", True) is not False
+        and _hab_as_written(entry) is None
+    ):
+        orientation = str(entry.get("orientation", "") or "").lower()
+        if orientation:
+            needed = "hab_top" if orientation in ("up", "upward") else "hab_bottom"
             issues.append(
                 ValidationIssue(
                     "ERROR",
-                    f"{prefix} computer_clock_at_recovery and instrument_clock_at_recovery "
-                    f"must both be present or both absent",
+                    f"{prefix} instrument='{instrument}' is '{orientation}'-looking "
+                    f"but has no '{needed}' (nor 'hab') — the stack cannot place it.",
                 )
             )
-        elif (
-            has_comp
-            and has_inst
-            and any(
-                is_missing_clock_reading(entry[k])
-                for k in ("computer_clock_at_recovery", "instrument_clock_at_recovery")
-            )
-        ):
-            fallback = (
-                "; clock_drift_seconds is used instead"
-                if entry.get("clock_drift_seconds") not in (None, "")
-                else ": drift not corrected"
-            )
+        else:
             issues.append(
                 ValidationIssue(
                     "WARNING",
-                    f"{prefix} no clock reading at recovery "
-                    f"(computer {entry['computer_clock_at_recovery']!r}, instrument "
-                    f"{entry['instrument_clock_at_recovery']!r}){fallback}",
+                    f"{prefix} instrument='{instrument}' has no 'hab' — the stack "
+                    f"will omit it; set hab, or stack: false",
                 )
             )
-        elif has_comp and has_inst:
-            comp_t = parse_clock_reading(entry["computer_clock_at_recovery"])
-            inst_t = parse_clock_reading(entry["instrument_clock_at_recovery"])
-            for ts_key, parsed in (
-                ("computer_clock_at_recovery", comp_t),
-                ("instrument_clock_at_recovery", inst_t),
-            ):
-                if parsed is None:
-                    issues.append(
-                        ValidationIssue(
-                            "ERROR",
-                            f"{prefix} {ts_key}='{entry[ts_key]}' is not a valid timestamp",
-                        )
-                    )
-            if (
-                "clock_drift_seconds" in entry
-                and comp_t is not None
-                and inst_t is not None
-            ):
-                try:
-                    stated_drift = float(entry["clock_drift_seconds"])
-                except (TypeError, ValueError):
-                    stated_drift = None
-                if stated_drift is not None:
-                    # The same correction stage 2 applies (time-only readings normalised
-                    # modulo 24 h), so a pair straddling midnight is not a false conflict.
-                    computed_drift = resolve_clock_correction(
-                        {
-                            k: entry[k]
-                            for k in (
-                                "computer_clock_at_recovery",
-                                "instrument_clock_at_recovery",
-                            )
-                        }
-                    ).seconds
-                    if abs(computed_drift - stated_drift) > 1.0:
-                        issues.append(
-                            ValidationIssue(
-                                "ERROR",
-                                f"{prefix} clock_drift_seconds={stated_drift:.1f}s conflicts with "
-                                f"timestamp pair (computed drift={computed_drift:+.1f}s); "
-                                f"remove clock_drift_seconds or correct the timestamps",
-                            )
-                        )
-                    else:
-                        issues.append(
-                            ValidationIssue(
-                                "WARNING",
-                                f"{prefix} both clock_drift_seconds and timestamp pair are present; "
-                                f"timestamp pair will be used (they agree to <1 s)",
-                            )
-                        )
 
-        # clock_offset and clock_drift_seconds must be a finite number of seconds.
-        # clock_seconds raises MooringError (a ValueError) naming the key and serial;
-        # config cannot import exceptions (same layer), so catch it as ValueError.
-        for num_key in ("clock_offset", "clock_drift_seconds"):
-            try:
-                clock_seconds(entry, num_key)
-            except ValueError as exc:
-                issues.append(ValidationIssue("ERROR", str(exc)))
+    issues.extend(
+        issue._replace(message=f"{prefix} {issue.message}")
+        for issue in check_depth_key(entry, waterdepth)
+    )
+    return issues
 
-    issues.extend(_drift_outliers(combined_list))
-    issues.extend(_check_serials(combined_list))
+
+def _check_entry_clock(entry: dict, prefix: str) -> list[ValidationIssue]:
+    """Return the issues with one entry's clock corrections."""
+    issues: list[ValidationIssue] = []
+    has_computer_clock = "computer_clock_at_recovery" in entry
+    has_instrument_clock = "instrument_clock_at_recovery" in entry
+    if has_computer_clock != has_instrument_clock:
+        issues.append(
+            ValidationIssue(
+                "ERROR",
+                f"{prefix} computer_clock_at_recovery and instrument_clock_at_recovery "
+                f"must both be present or both absent",
+            )
+        )
+    elif (
+        has_computer_clock
+        and has_instrument_clock
+        and any(is_missing_clock_reading(entry[key]) for key in CLOCK_PAIR_KEYS)
+    ):
+        fallback = (
+            "; clock_drift_seconds is used instead"
+            if entry.get("clock_drift_seconds") not in (None, "")
+            else ": drift not corrected"
+        )
+        issues.append(
+            ValidationIssue(
+                "WARNING",
+                f"{prefix} no clock reading at recovery "
+                f"(computer {entry['computer_clock_at_recovery']!r}, instrument "
+                f"{entry['instrument_clock_at_recovery']!r}){fallback}",
+            )
+        )
+    elif has_computer_clock and has_instrument_clock:
+        issues.extend(_check_clock_pair(entry, prefix))
+
+    # clock_offset and clock_drift_seconds must be a finite number of seconds.
+    # clock_seconds raises MooringError (a ValueError) naming the key and serial;
+    # config cannot import exceptions (same layer), so catch it as ValueError.
+    for key in ("clock_offset", "clock_drift_seconds"):
+        try:
+            clock_seconds(entry, key)
+        except ValueError as exc:
+            issues.append(ValidationIssue("ERROR", str(exc)))
+    return issues
+
+
+def _check_clock_pair(entry: dict, prefix: str) -> list[ValidationIssue]:
+    """Return the issues with a computer/instrument clock pair read at recovery."""
+    issues: list[ValidationIssue] = []
+    computer_time = parse_clock_reading(entry["computer_clock_at_recovery"])
+    instrument_time = parse_clock_reading(entry["instrument_clock_at_recovery"])
+    for key, parsed in zip(
+        CLOCK_PAIR_KEYS, (computer_time, instrument_time), strict=True
+    ):
+        if parsed is None:
+            issues.append(
+                ValidationIssue(
+                    "ERROR", f"{prefix} {key}='{entry[key]}' is not a valid timestamp"
+                )
+            )
+    if (
+        "clock_drift_seconds" not in entry
+        or computer_time is None
+        or instrument_time is None
+    ):
+        return issues
+    try:
+        stated_drift = float(entry["clock_drift_seconds"])
+    except (TypeError, ValueError):
+        return issues
+    # The same correction stage 2 applies (time-only readings normalised modulo
+    # 24 h), so a pair straddling midnight is not a false conflict.
+    computed_drift = resolve_clock_correction(
+        {key: entry[key] for key in CLOCK_PAIR_KEYS}
+    ).seconds
+    if abs(computed_drift - stated_drift) > 1.0:
+        issues.append(
+            ValidationIssue(
+                "ERROR",
+                f"{prefix} clock_drift_seconds={stated_drift:.1f}s conflicts with "
+                f"timestamp pair (computed drift={computed_drift:+.1f}s); "
+                f"remove clock_drift_seconds or correct the timestamps",
+            )
+        )
+    else:
+        issues.append(
+            ValidationIssue(
+                "WARNING",
+                f"{prefix} both clock_drift_seconds and timestamp pair are present; "
+                f"timestamp pair will be used (they agree to <1 s)",
+            )
+        )
     return issues
