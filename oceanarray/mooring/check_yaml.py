@@ -257,7 +257,12 @@ def _check_export_codes(data: Mapping) -> list[ValidationIssue]:
 _QC_BLOCKS: dict[str, tuple[bool, frozenset[str]]] = {
     "qc_ranges": (True, frozenset({"fail_span", "suspect_span"})),
     "qc_spike": (True, frozenset({"suspect_threshold", "fail_threshold"})),
-    "qc_flat_line": (True, frozenset({"suspect_n", "fail_n", "tolerance"})),
+    "qc_flat_line": (
+        True,
+        frozenset(
+            {"suspect_seconds", "fail_seconds", "suspect_n", "fail_n", "tolerance"}
+        ),
+    ),
     "tilt_qc": (False, frozenset({"suspect_threshold", "fail_threshold"})),
 }
 
@@ -280,6 +285,9 @@ def _qc_field_issue(field: str, value: object) -> str | None:
     elif field in ("suspect_n", "fail_n"):
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             return "must be a whole number of samples, 1 or more"
+    elif field in ("suspect_seconds", "fail_seconds"):
+        if not _is_number(value) or value <= 0:
+            return "must be a number of seconds, more than 0"
     elif not _is_number(value) or value < 0:
         return "must be a number, 0 or more"
     return None

@@ -177,16 +177,21 @@ def _read_qc_thresholds(nc_path: Path) -> list[dict[str, Any]]:
                 )
             fl_susp = attrs.get("qc_flat_line_suspect_count")
             fl_fail = attrs.get("qc_flat_line_fail_count")
+            unit = "samples"
+            if fl_susp is None and fl_fail is None:
+                fl_susp = _format_hours(attrs.get("qc_flat_line_suspect_seconds"))
+                fl_fail = _format_hours(attrs.get("qc_flat_line_fail_seconds"))
+                unit = "h"
             if fl_susp is not None or fl_fail is not None:
                 rows.append(
                     {
                         "var": base,
                         "test": "flat-line",
                         "suspect": (
-                            f"stuck ≥ {fl_susp} samples" if fl_susp is not None else "—"
+                            f"stuck ≥ {fl_susp} {unit}" if fl_susp is not None else "—"
                         ),
                         "fail": (
-                            f"stuck ≥ {fl_fail} samples" if fl_fail is not None else "—"
+                            f"stuck ≥ {fl_fail} {unit}" if fl_fail is not None else "—"
                         ),
                     }
                 )
@@ -614,3 +619,10 @@ def _read_sensor_info(
             "%s s/n %s: sensor information not read (%s)", instrument_type, serial, e
         )
         return []
+
+
+def _format_hours(seconds: object) -> str | None:
+    """Return *seconds* as hours for the QC table (``"6"``, ``"1.5"``), or None."""
+    if seconds is None:
+        return None
+    return f"{float(seconds) / 3600:g}"

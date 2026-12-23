@@ -98,9 +98,12 @@ Stage 3 applies the following tests, in order:
 2. **Spike test**: detects single-sample spikes larger than the ``qc_spike``
    thresholds: above ``suspect_threshold`` flagged 3, above ``fail_threshold`` 4.
 
-3. **Flat-line test**: flags a stuck sensor, a value that does not change by more
-   than ``tolerance`` over ``suspect_n`` (flag 3) or ``fail_n`` (flag 4) samples
-   (``qc_flat_line``; by default on pressure).
+3. **Flat-line test**: flags a stuck sensor, a run of values whose steps stay below
+   ``tolerance`` for ``suspect_seconds`` seconds (flag 3) or ``fail_seconds`` seconds (flag 4),
+   the whole run from its first sample (``qc_flat_line``; by default on pressure,
+   3 h and 6 h). Counts ``suspect_n`` / ``fail_n`` are still accepted. Interpolated
+   values (flag 8) are not tested: they repeat because their source records less
+   often, not because a sensor stuck.
 
 4. **Tilt QC** (Aquadopp only): velocity variables are flagged when the combined
    pitch/roll angle exceeds a threshold.  ADCP instruments use ``error_velocity`` QC

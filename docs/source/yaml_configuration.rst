@@ -999,8 +999,8 @@ the defaults):
 
    qc_spike:                  # per variable
      temperature: {suspect_threshold: 2.0, fail_threshold: 6.0}
-   qc_flat_line:              # per variable; counts of samples
-     pressure: {suspect_n: 3, fail_n: 10, tolerance: 0.001}
+   qc_flat_line:              # per variable; seconds (or suspect_n / fail_n samples)
+     pressure: {suspect_seconds: 10800, fail_seconds: 21600, tolerance: 0.001}
    tilt_qc:                   # not per variable; degrees
      suspect_threshold: 30
      fail_threshold: 50

@@ -146,20 +146,7 @@ def apply_beam_to_enu(  # noqa: C901
         )
     else:
         try:
-            import datetime as _dt
-
-            import ppigrf
-
-            time_vals = ds["time"].values
-            t_mid = time_vals[len(time_vals) // 2]
-            t_mid_s = int(t_mid.astype("datetime64[s]").astype("int64"))
-            t_mid_dt = _dt.datetime.utcfromtimestamp(t_mid_s)
-            Be, Bn, _ = ppigrf.igrf(float(longitude), float(latitude), 0.0, t_mid_dt)
-            declination = float(
-                np.degrees(
-                    np.arctan2(float(np.atleast_1d(Be)[0]), float(np.atleast_1d(Bn)[0]))
-                )
-            )
+            declination = _model_declination(ds, latitude, longitude)
             ds.attrs["magnetic_declination"] = declination
             # Declination is a plane angle in degrees (sign convention: positive
             # east).  NOT "degrees_east" — that is the CF unit for longitude.
@@ -176,6 +163,10 @@ def apply_beam_to_enu(  # noqa: C901
             log.info(f"  BEAM→ENU: magnetic declination = {declination:.2f}°")
         except Exception as e:  # noqa: BLE001  — ppigrf optional; proceed with 0° declination
             log.warning(f"magnetic declination unavailable ({e}) — using 0°")
+            ds.attrs["magnetic_declination"] = "UNK"
+            ds.attrs["magnetic_declination_comment"] = (
+                f"not applied: model declination unavailable ({e})"
+            )
 
     if coord_sys == "BEAM":
         # Stage1 could not apply the T matrix (header file missing or unparseable).
@@ -312,6 +303,14 @@ def apply_declination_to_enu(
     if "east_velocity" not in ds.data_vars or "north_velocity" not in ds.data_vars:
         return ds
 
+    instrument_declination_deg = float(
+        ds.attrs.get("instrument_magnetic_variation_deg", 0.0)
+    )
+    if instrument_declination_deg != 0.0:
+        return _add_instrument_declination(
+            ds, instrument_declination_deg, latitude, longitude, latlon_source
+        )
+
     if latitude == 0.0 and longitude == 0.0 and "unknown" in latlon_source.lower():
         log.warning(
             "ENU declination correction skipped — lat/lon unknown. "
@@ -325,20 +324,7 @@ def apply_declination_to_enu(
         return ds
 
     try:
-        import datetime as _dt
-
-        import ppigrf
-
-        time_vals = ds["time"].values
-        t_mid = time_vals[len(time_vals) // 2]
-        t_mid_s = int(t_mid.astype("datetime64[s]").astype("int64"))
-        t_mid_dt = _dt.datetime.utcfromtimestamp(t_mid_s)
-        Be, Bn, _ = ppigrf.igrf(float(longitude), float(latitude), 0.0, t_mid_dt)
-        declination = float(
-            np.degrees(
-                np.arctan2(float(np.atleast_1d(Be)[0]), float(np.atleast_1d(Bn)[0]))
-            )
-        )
+        declination = _model_declination(ds, latitude, longitude)
 
         D = np.radians(declination)
         u = ds["east_velocity"].values.astype(float)
@@ -366,5 +352,87 @@ def apply_declination_to_enu(
         )
     except Exception as e:  # noqa: BLE001  — ppigrf optional
         log.warning(f"declination correction unavailable ({e}) — ENU unchanged")
+        ds.attrs["magnetic_declination"] = "UNK"
+        ds.attrs["magnetic_declination_comment"] = (
+            f"not applied: model declination unavailable ({e})"
+        )
 
+    return ds
+
+
+#: Largest difference (degrees) between an instrument's own declination setting and
+#: the model value before stage 3 warns that the setting may be old or wrong.
+DECLINATION_MISMATCH_DEG = 1.0
+
+
+def _model_declination(ds: xr.Dataset, latitude: float, longitude: float) -> float:
+    """Return the IGRF declination (degrees, positive east) at the record's midpoint."""
+    import datetime as _dt
+
+    import ppigrf
+
+    times = ds["time"].values
+    mid_seconds = int(times[len(times) // 2].astype("datetime64[s]").astype("int64"))
+    mid_time = _dt.datetime.fromtimestamp(mid_seconds, tz=_dt.UTC).replace(tzinfo=None)
+    east_field, north_field, _ = ppigrf.igrf(
+        float(longitude), float(latitude), 0.0, mid_time
+    )
+    return float(
+        np.degrees(
+            np.arctan2(
+                float(np.atleast_1d(east_field)[0]),
+                float(np.atleast_1d(north_field)[0]),
+            )
+        )
+    )
+
+
+def _add_instrument_declination(
+    ds: xr.Dataset,
+    instrument_declination_deg: float,
+    latitude: float,
+    longitude: float,
+    latlon_source: str,
+) -> xr.Dataset:
+    """Record the declination the instrument applied, without rotating again.
+
+    An RDI EB setting is applied by the firmware before the data are written (positive
+    east, a west declination entered as negative). Stage 3 keeps it and records the
+    model value beside it, warning when the two differ by more than
+    :data:`DECLINATION_MISMATCH_DEG`.
+    """
+    ds.attrs["magnetic_declination"] = instrument_declination_deg
+    ds.attrs["magnetic_declination_units"] = "degree"
+    ds.attrs["magnetic_declination_sign_convention"] = "positive_east"
+    ds.attrs["magnetic_declination_method"] = (
+        "applied by the instrument (RDI EB setting); not applied again by oceanarray"
+    )
+    if latitude == 0.0 and longitude == 0.0 and "unknown" in latlon_source.lower():
+        # No position: a model value at (0°N, 0°E) would be no comparison at all.
+        ds.attrs["magnetic_declination_comment"] = (
+            "model value not compared: mooring position unknown"
+        )
+        return ds
+    try:
+        model = _model_declination(ds, latitude, longitude)
+    except Exception as e:  # noqa: BLE001  — ppigrf optional; only the comparison is lost
+        log.warning(f"model declination unavailable for comparison ({e})")
+        ds.attrs["magnetic_declination_comment"] = (
+            f"model value not compared: unavailable ({e})"
+        )
+        return ds
+    ds.attrs["magnetic_declination_model_deg"] = model
+    ds.attrs["magnetic_declination_model_method"] = "ppigrf IGRF at deployment midpoint"
+    ds.attrs["magnetic_declination_latlon_source"] = f"mooring YAML ({latlon_source})"
+    if abs(model - instrument_declination_deg) > DECLINATION_MISMATCH_DEG:
+        log.warning(
+            f"instrument declination setting {instrument_declination_deg:+.2f}° differs from the "
+            f"model value {model:+.2f}° by more than {DECLINATION_MISMATCH_DEG:.0f}°: "
+            "the setting may be old or wrong; velocities keep the instrument's value"
+        )
+    else:
+        log.info(
+            f"  declination {instrument_declination_deg:+.2f}° applied by the instrument "
+            f"(model {model:+.2f}°); not applied again"
+        )
     return ds

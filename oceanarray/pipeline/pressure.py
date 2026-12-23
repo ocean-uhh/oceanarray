@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 
 HAB_THRESHOLD = 2.0  # metres — use near-neighbour below this Δhab
 
+#: Seconds past a source's first or last usable sample over which its edge value is still used.
+EDGE_REACH_MIN_SECONDS = 3600.0
+
 #: Released names that moved out of this module: old name -> the module now holding
 #: it. Each still imports from here, with a DeprecationWarning, until
 #: ``_deprecated.REMOVED_IN``.
@@ -44,20 +47,37 @@ def interp_pressure(
 ) -> np.ndarray:
     """Linearly interpolate source pressure onto target time axis.
 
-    Nearest-point extrapolation at the edges (no NaN fill outside range).
+    Just outside the source's first and last finite sample (up to two median steps
+    of the slower record, and at least :data:`EDGE_REACH_MIN_SECONDS`) the edge value is
+    kept; further out the result is NaN, so the last value of a source that stopped
+    early is not carried to the rest of the record.
     """
     src_t = _times_to_float(source_time)
     tgt_t = _times_to_float(target_time)
     valid = np.isfinite(source_pressure)
     if valid.sum() < 2:
         return np.full(len(target_time), np.nan)
-    return np.interp(
+    t_ok = src_t[valid]
+    out = np.interp(
         tgt_t,
-        src_t[valid],
+        t_ok,
         source_pressure[valid],
         left=source_pressure[valid][0],
         right=source_pressure[valid][-1],
     )
+    # Two sampling steps of the slower record, and at least an hour: a target that
+    # starts a few minutes before its source is filled; a source that stopped is not
+    # extended. The source step comes from its full time axis, so a source with many
+    # unusable values does not get a longer reach. Times are float nanoseconds.
+    steps_seconds = [float(np.median(np.diff(src_t))) / 1e9]
+    if len(tgt_t) > 1:
+        steps_seconds.append(float(np.median(np.diff(tgt_t))) / 1e9)
+    reach_seconds = max(2.0 * max(steps_seconds), EDGE_REACH_MIN_SECONDS)
+    beyond = (tgt_t < t_ok[0] - reach_seconds * 1e9) | (
+        tgt_t > t_ok[-1] + reach_seconds * 1e9
+    )
+    out[beyond] = np.nan
+    return out
 
 
 #: Source pressure with one of these flags (ours or the originator's translated)
@@ -66,12 +86,19 @@ def interp_pressure(
 UNUSABLE_SOURCE_FLAGS: tuple[int, ...] = (4, 9)
 
 
-def _source_flags(ds: xr.Dataset, var: str) -> list[np.ndarray]:
-    """Return the flag arrays of a source's pressure: ours, and the originator's."""
+def _source_flags(
+    ds: xr.Dataset, var: str, own: np.ndarray | None = None
+) -> list[np.ndarray]:
+    """Return the flag arrays of a source's pressure: ours, the originator's, and *own*.
+
+    *own* is the source's pressure QC run before it is used (stage 3 sets it as
+    ``src["pressure_qc"]``), so a source value flagged bad (out of range, or unchanged
+    for ``fail_seconds`` or longer) is not used; a suspect value (flag 3) is.
+    """
     from oceanarray.originator_flags import MAPPED_SUFFIX
     from oceanarray.pipeline.qc.originator import _translate
 
-    out = []
+    out = [] if own is None else [np.asarray(own)]
     if f"{var}_qc" in ds.data_vars:
         out.append(np.asarray(ds[f"{var}_qc"].values))
     if f"{var}{MAPPED_SUFFIX}" in ds.data_vars:
@@ -89,7 +116,7 @@ def _source_pressure(src: dict[str, Any], target_time: np.ndarray) -> np.ndarray
     var = src["pressure_var"]
     values = np.asarray(ds[var].values, dtype=np.float64).copy()
     unusable = np.zeros(values.shape, dtype=bool)
-    for flags in _source_flags(ds, var):
+    for flags in _source_flags(ds, var, src.get("pressure_qc")):
         unusable |= np.isin(flags, UNUSABLE_SOURCE_FLAGS) & np.isfinite(values)
     values[unusable] = np.nan
     p = interp_pressure(ds["time"].values, values, target_time)
@@ -115,7 +142,7 @@ def _flag_summary(src: dict[str, Any]) -> str:
     worst = np.zeros(finite.shape, dtype=np.int8)
     from oceanarray.pipeline.qc import _worst_flag
 
-    for flags in _source_flags(ds, var):
+    for flags in _source_flags(ds, var, src.get("pressure_qc")):
         worst = _worst_flag(worst, flags).astype(np.int8)
     numbers, counts = np.unique(worst[finite], return_counts=True)
     parts = [
@@ -204,6 +231,17 @@ def _interp_pressure_for_hab(
                 f"{w_above:.2f}×{src_above['instrument']} "
                 f"{src_above['serial']} (hab={h_above:.1f}m)"
             )
+            # Where one side has no usable value (stopped, stuck, flagged), take the
+            # other side with its static offset rather than leave a gap.
+            only_below = ~np.isfinite(p) & np.isfinite(p_below)
+            only_above = ~np.isfinite(p) & np.isfinite(p_above)
+            p[only_below] = p_below[only_below] + (h_below - hab_t)
+            p[only_above] = p_above[only_above] + (h_above - hab_t)
+            if only_below.any() or only_above.any():
+                method += (
+                    f"; one side only for {int(only_below.sum() + only_above.sum())} "
+                    "samples (static offset, 1 m of hab as 1 dbar)"
+                )
             log.debug(f"  {serial} (hab={hab_t:.1f}m): {method}")
         else:
             src = below[-1][0] if below else above[0][0]
