@@ -281,21 +281,24 @@ QC_SPIKE: dict = {
 # Applied to pressure only by default.  A value is considered "stuck" when it
 # does not change by more than ``tolerance`` over a contiguous window.
 #
-# suspect_n : flag SUSPECT when stuck for this many consecutive samples
-# fail_n    : flag FAIL when stuck for this many consecutive samples
-# tolerance : maximum allowed change that is still considered "flat" (default 0)
+# suspect_seconds : flag SUSPECT (3) a run stuck for at least this many seconds
+# fail_seconds    : flag FAIL (4) a run stuck for at least this many seconds
+# tolerance : a step smaller than this keeps the run going
 #
-# In ``_apply_qc_tests`` (stage3.py), ``suspect_n`` / ``fail_n`` are multiplied
-# by the median inter-sample interval (seconds) before being passed to
-# ``ioos_qc.qartod.flat_line_test``, which takes its thresholds in seconds.
+# The whole run is flagged, from its first sample. Counts ``suspect_n`` /
+# ``fail_n`` are still accepted (multiplied by the median sample interval).
+# Values flagged 8 (interpolated from other instruments) are not tested.
 # Override per mooring via ``qc_flat_line`` YAML key.
 # ---------------------------------------------------------------------------
 QC_FLAT_LINE: dict = {
-    # tolerance must be > 0: ioos_qc flags when range < tolerance over the
-    # window, so tolerance=0 means range < 0 which is never true.
-    # 0.001 dbar is below any real mooring pressure variability and catches
-    # sensors returning the exact same value (e.g. 4959 stuck at 0 dbar).
-    "pressure": {"suspect_n": 3, "fail_n": 10, "tolerance": 0.001},
+    # 0.001 dbar catches a sensor returning the exact same value (e.g. 4959 stuck
+    # at 0 dbar). Hours, not samples: slack water at a deep mooring holds one
+    # pressure count for over an hour (dune2 3026, 0.125 dbar steps).
+    "pressure": {
+        "suspect_seconds": 10800.0,
+        "fail_seconds": 21600.0,
+        "tolerance": 0.001,
+    },
 }
 
 # ---------------------------------------------------------------------------

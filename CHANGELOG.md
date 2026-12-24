@@ -18,6 +18,13 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Fixed
 - Every report page carries the generated-by footer, including the array pages (#NNN).
+- RDI ADCPs with their own declination setting (EB) are no longer corrected twice; rerun stage 3 (#NNN).
+- `pointing_down: true` is applied to Nortek files recorded in XYZ, not only BEAM. Rerun from stage 1 (#NNN).
+- Without the declination model, velocities stay magnetic and the file records `magnetic_declination = "UNK"`, instead of a silent 0° (#NNN).
+- Pressure interpolated from a source that stopped or was flagged bad is no longer used; rerun stage 3 (#NNN).
+- The flat-line test uses a time window (`suspect_seconds`, `fail_seconds`) and skips interpolated pressure, so good values are no longer flagged bad; rerun stage 3 (#NNN).
+- Above 1 Hz the range and spike flags are kept when the flat-line test cannot run (#NNN).
+- Salinity is made again when stage 3 replaces a stuck pressure (#NNN).
 
 ---
 

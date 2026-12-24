@@ -124,6 +124,31 @@ def _tilt_from_span(qc_ranges: dict[str, Any]) -> dict[str, float]:
     return out
 
 
+#: The two ways to give a flat-line window; a level that uses one drops the other.
+_FLAT_WINDOW_KEYS = ({"suspect_seconds", "fail_seconds"}, {"suspect_n", "fail_n"})
+
+
+def _resolve_flat_line(base: dict, override: dict) -> dict:
+    """Merge a ``qc_flat_line`` block onto *base*, the window taken in the override's units.
+
+    A variable whose override gives seconds (``suspect_seconds`` / ``fail_seconds``) or counts
+    (``suspect_n`` / ``fail_n``) loses the other family from *base*, so an old
+    ``fail_n`` never mixes with a default ``suspect_seconds``.
+    """
+    base = copy.deepcopy(base)
+    seconds_keys, count_keys = _FLAT_WINDOW_KEYS
+    for var, cfg in override.items():
+        if not (isinstance(cfg, dict) and isinstance(base.get(var), dict)):
+            continue
+        if seconds_keys & set(cfg):
+            for key in count_keys:
+                base[var].pop(key, None)
+        if count_keys & set(cfg):
+            for key in seconds_keys:
+                base[var].pop(key, None)
+    return _deep_merge(base, override)
+
+
 def load_qc_config(  # noqa: C901
     mooring_dict: dict[str, Any] | None = None,
     entry: dict[str, Any] | None = None,
@@ -169,7 +194,7 @@ def load_qc_config(  # noqa: C901
     if "tilt_qc" in mooring_dict:
         tilt.update(mooring_dict["tilt_qc"])
     if "qc_flat_line" in mooring_dict:
-        fl = _deep_merge(fl, mooring_dict["qc_flat_line"])
+        fl = _resolve_flat_line(fl, mooring_dict["qc_flat_line"])
 
     # Instrument-level overrides
     if "qc_ranges" in entry:
@@ -180,7 +205,7 @@ def load_qc_config(  # noqa: C901
     if "tilt_qc" in entry:
         tilt.update(entry["tilt_qc"])
     if "qc_flat_line" in entry:
-        fl = _deep_merge(fl, entry["qc_flat_line"])
+        fl = _resolve_flat_line(fl, entry["qc_flat_line"])
 
     for key in TILT_KEYS:
         gr.pop(key, None)
@@ -354,6 +379,89 @@ def merge_salinity_parent_qc(
     return ds
 
 
+#: Default flat-line windows (seconds): a value unchanged this long is suspect / bad.
+#: Real sensor stops last days; slack water at a deep mooring can hold one pressure
+#: count for over an hour, so the windows are hours, not samples.
+FLAT_LINE_SUSPECT_SECONDS = 3 * 3600.0
+FLAT_LINE_FAIL_SECONDS = 6 * 3600.0
+
+
+def _flat_runs(data: np.ndarray, tolerance: float) -> list[tuple[int, int]]:
+    """Return ``(start, stop)`` index pairs of runs whose consecutive values differ by less than *tolerance*.
+
+    NaN samples belong to no run.
+    """
+    finite = np.isfinite(data)
+    if not finite.any():
+        return []
+    step = np.abs(np.diff(data))
+    joined = (step < tolerance) & finite[1:] & finite[:-1]
+    # A run starts at each finite sample not joined to the one before it.
+    starts = np.flatnonzero(finite & ~np.r_[False, joined])
+    # ...and ends after each finite sample not joined to the one after it.
+    stops = np.flatnonzero(finite & ~np.r_[joined, False]) + 1
+    return list(zip(starts.tolist(), stops.tolist(), strict=True))
+
+
+def _flat_line_flags(
+    data: np.ndarray,
+    time_values: np.ndarray,
+    cfg: dict[str, Any],
+    varname: str,
+    existing: np.ndarray | None,
+) -> np.ndarray | None:
+    """Return flat-line flags for *data* (1, 3 or 4), or None when the test cannot run.
+
+    A run of values whose consecutive steps are below ``tolerance`` is flagged as a whole:
+    4 when it lasts ``fail_seconds`` or longer, else 3 when it lasts ``suspect_seconds``. Samples
+    flagged 8 in *existing* are left out (set to NaN before the runs are found).
+    """
+    times = time_values.astype("datetime64[ns]")
+    # NaT would become the smallest int64; as NaN its runs get no duration and no flag.
+    time_seconds = np.where(np.isnat(times), np.nan, times.astype(np.int64) / 1e9)
+    if np.isfinite(time_seconds).sum() < 2:
+        return None
+    step_seconds = float(np.nanmedian(np.diff(time_seconds)))
+    if not step_seconds > 0:
+        log.warning(
+            "flat_line_test skipped for '%s': median time interval is %.1f s "
+            "(all timestamps identical?)",
+            varname,
+            step_seconds,
+        )
+        return None
+    if "suspect_n" in cfg or "fail_n" in cfg:
+        suspect_seconds = int(cfg.get("suspect_n", 3)) * step_seconds
+        fail_seconds = int(cfg.get("fail_n", 10)) * step_seconds
+    else:
+        suspect_seconds = float(cfg.get("suspect_seconds", FLAT_LINE_SUSPECT_SECONDS))
+        fail_seconds = float(cfg.get("fail_seconds", FLAT_LINE_FAIL_SECONDS))
+    tolerance = float(cfg.get("tolerance", 0.0))
+    values = data.astype(float).copy()
+    if existing is not None:
+        values[np.asarray(existing) == 8] = np.nan
+    flags = np.ones(len(values), dtype=np.int8)
+    for start, stop in _flat_runs(values, tolerance):
+        if stop - start < 2:
+            continue  # one sample is not a flat line, however long the gap after it
+        # First to last sample, plus one sampling step (at most the median one, so
+        # a gap after the run does not lengthen it).
+        last = stop - 1
+        after_seconds = (
+            time_seconds[stop] - time_seconds[last]
+            if stop < len(time_seconds)
+            else step_seconds
+        )
+        duration_seconds = (
+            time_seconds[last] - time_seconds[start] + min(after_seconds, step_seconds)
+        )
+        if duration_seconds >= fail_seconds:
+            flags[start:stop] = 4
+        elif duration_seconds >= suspect_seconds:
+            flags[start:stop] = 3
+    return flags
+
+
 def apply_qc_tests(  # noqa: C901
     ds: xr.Dataset,
     gross_range: dict[str, Any],
@@ -364,8 +472,11 @@ def apply_qc_tests(  # noqa: C901
 
     The worst flag wins, an existing one included (e.g. interpolated pressure, 8); thresholds go on each flag variable.
 
-    Flat-line counts become seconds by the median step; by default only pressure is
-    flat-line tested.
+    The flat-line test flags a whole run of values whose steps stay below ``tolerance`` for
+    ``suspect_seconds`` / ``fail_seconds`` (counts ``suspect_n`` / ``fail_n``, when given,
+    become seconds by the median step). Samples already flagged 8 (interpolated) are
+    not flat-line tested: their steps are the source's, not a sensor's. By default only
+    pressure is flat-line tested.
 
     Parameters
     ----------
@@ -376,7 +487,7 @@ def apply_qc_tests(  # noqa: C901
     spike : dict
         Variable → ``suspect_threshold`` / ``fail_threshold``.
     flat_line : dict, optional
-        Variable → ``suspect_n`` / ``fail_n`` / ``tolerance``.
+        Variable → ``suspect_seconds`` / ``fail_seconds`` (or ``suspect_n`` / ``fail_n``) / ``tolerance``.
 
     Returns
     -------
@@ -421,36 +532,21 @@ def apply_qc_tests(  # noqa: C901
                 )
             )
 
-        if varname in _flat and "time" in ds:
-            fl_cfg = _flat[varname]
-            time_vals = ds["time"].values
-            # Convert datetime64 → float seconds since epoch for ioos_qc
-            time_s = time_vals.astype("datetime64[s]").astype(float)
-            dt_s = float(np.nanmedian(np.diff(time_s))) if len(time_s) > 1 else 60.0
-            if dt_s <= 0:
-                # All timestamps are identical (or single record); ioos_qc would
-                # divide by zero inside flat_line_test — skip the test.
-                log.warning(
-                    "flat_line_test skipped for '%s': median time interval is "
-                    "%.1f s (all timestamps identical?)",
-                    varname,
-                    dt_s,
-                )
-                continue
-            suspect_n = int(fl_cfg.get("suspect_n", 3))
-            fail_n = int(fl_cfg.get("fail_n", 10))
-            try:
-                _fl_result = qartod.flat_line_test(
-                    inp=data,
-                    tinp=time_s,
-                    suspect_threshold=int(suspect_n * dt_s),
-                    fail_threshold=int(fail_n * dt_s),
-                    tolerance=float(fl_cfg.get("tolerance", 0.0)),
-                )
-            except (ValueError, OverflowError) as _fl_err:
-                log.warning("flat_line_test skipped for '%s': %s", varname, _fl_err)
-                continue
-            flags_list.append(_qartod_flags(_fl_result))
+        if varname in _flat and "time" in ds and data.ndim != 1:
+            log.warning(
+                "flat_line_test skipped for '%s': it has %d dimensions, the test needs 1",
+                varname,
+                data.ndim,
+            )
+        elif varname in _flat and "time" in ds:
+            existing = (
+                ds[f"{varname}_qc"].values if f"{varname}_qc" in ds.data_vars else None
+            )
+            flat = _flat_line_flags(
+                data, ds["time"].values, _flat[varname], varname, existing
+            )
+            if flat is not None:
+                flags_list.append(flat)
 
         new_flags = _merge_flags(*flags_list)
 
@@ -486,10 +582,20 @@ def apply_qc_tests(  # noqa: C901
                 )
         if varname in _flat:
             fl_cfg = _flat[varname]
-            threshold_attrs["qc_flat_line_suspect_count"] = int(
-                fl_cfg.get("suspect_n", 3)
-            )
-            threshold_attrs["qc_flat_line_fail_count"] = int(fl_cfg.get("fail_n", 10))
+            if "suspect_n" in fl_cfg or "fail_n" in fl_cfg:
+                threshold_attrs["qc_flat_line_suspect_count"] = int(
+                    fl_cfg.get("suspect_n", 3)
+                )
+                threshold_attrs["qc_flat_line_fail_count"] = int(
+                    fl_cfg.get("fail_n", 10)
+                )
+            else:
+                threshold_attrs["qc_flat_line_suspect_seconds"] = float(
+                    fl_cfg.get("suspect_seconds", FLAT_LINE_SUSPECT_SECONDS)
+                )
+                threshold_attrs["qc_flat_line_fail_seconds"] = float(
+                    fl_cfg.get("fail_seconds", FLAT_LINE_FAIL_SECONDS)
+                )
 
         ds[qc_varname] = xr.Variable(
             ds[varname].dims,

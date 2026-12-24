@@ -312,16 +312,18 @@ def _to_canonical_rdi(  # noqa: C901
         ds = ds.rename_dims({"range": ADCP_BIN_DIM})
 
     # 2. Split vel(dir, N_BINS, time) into named components (time, N_BINS).
-    #    vel is already Earth frame (coord_sys=earth in the RDI setup), but
-    #    magnetic_var_deg=0.0 is common, i.e. no declination applied: stage 3 does it.
+    #    vel is already Earth frame (coord_sys=earth in the RDI setup). The RDI EB
+    #    setting (magnetic_var_deg, kept below as instrument_magnetic_variation_deg)
+    #    is the declination the firmware already applied; stage 3 applies one only
+    #    where it is 0.
     _DIR_MAP = {
         "E": (
             "east_velocity",
-            "East velocity (magnetic ENU; declination correction not applied)",
+            "East velocity (ENU as recorded)",
         ),
         "N": (
             "north_velocity",
-            "North velocity (magnetic ENU; declination correction not applied)",
+            "North velocity (ENU as recorded)",
         ),
         "U": ("up_velocity", "Up velocity"),
         "err": ("error_velocity", "Error velocity"),
@@ -507,6 +509,31 @@ def _apply_nortek_xyz(ds: xr.Dataset) -> xr.Dataset:
     return ds
 
 
+def _apply_xyz_pointing_down(ds: xr.Dataset, entry: dict[str, Any]) -> xr.Dataset:
+    """Turn a down-looking Nortek's native XYZ velocities into the frame stage 3 rotates.
+
+    The firmware applies the header T matrix as stored, which is for an instrument
+    pointing up. For BEAM files :func:`_apply_nortek_xyz` reverses rows 2 and 3 of T;
+    for native XYZ that is the same as reversing Y and Z, done here.
+    """
+    if ds.attrs.get("coordinate_system") != "XYZ" or "velocity_x" in ds.data_vars:
+        return ds
+    if not entry.get("pointing_down", False):
+        return ds
+    if "x_velocity" in ds.data_vars:
+        names = ("y_velocity", "z_velocity")
+    elif "velocity_beam2" in ds.data_vars:
+        names = ("velocity_beam2", "velocity_beam3")
+    else:
+        return ds
+    for name in names:
+        ds[name] = -ds[name]
+    ds.attrs["nortek_pointing_down_applied"] = (
+        "Y and Z reversed in stage1 (native XYZ, pointing_down: true)"
+    )
+    return ds
+
+
 def _apply_analog_and_unit_hygiene(ds: xr.Dataset, entry: dict[str, Any]) -> xr.Dataset:
     """Label analog channels from the entry, drop placeholder units, and drop duplicate attrs."""
     # Enrich analog channel attributes from YAML analog_input_N / analog_input_N_units keys.
@@ -652,6 +679,7 @@ def _stage1_instrument(  # noqa: C901
         ds = _to_canonical_rdi(ds, entry)
     if file_type in _NORTEK_TYPES:
         ds = _apply_nortek_xyz(ds)
+        ds = _apply_xyz_pointing_down(ds, entry)
     if str(entry.get("instrument", "")).lower() == "adcp":
         ds = _set_adcp_orientation(ds, entry, file_type)
         ds = _set_adcp_beam_angle(ds, entry)

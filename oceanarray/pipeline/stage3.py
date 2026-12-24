@@ -236,6 +236,25 @@ def _split_pressure_sources(
     return sources, targets
 
 
+def _source_pressure_qc(src: dict[str, Any]) -> np.ndarray:
+    """Return a pressure source's own range and flat-line flags, before it is used for other instruments.
+
+    The source's full stage 3 runs later; without this, a value that its own QC flags
+    bad (out of range, or unchanged for ``fail_seconds``) would be interpolated onto the
+    other instruments.
+    """
+    var = src["pressure_var"]
+    ds = to_canonical_units(src["ds"][[var]].copy(deep=True), stage=3)
+    if var != "pressure":
+        ds = ds.rename({var: "pressure"})
+    gross = {k: v for k, v in src["gross_range"].items() if k == "pressure"}
+    flat = {k: v for k, v in src["flat_line"].items() if k == "pressure"}
+    out = apply_qc_tests(ds, gross, {}, flat_line=flat)
+    if "pressure_qc" not in out.data_vars:
+        return np.ones(ds.sizes["time"], dtype=np.int8)
+    return out["pressure_qc"].values.astype(np.int8)
+
+
 def _interpolate_if_stuck(
     ds: xr.Dataset,
     info: dict[str, Any],
@@ -319,13 +338,19 @@ def _fill_cf_attrs(ds: xr.Dataset) -> None:
         set_qc_attrs(ds, qv[:-3])
 
 
-def _declination_clause(value: Any) -> str:
-    """Return the history clause for a ``magnetic_declination`` attribute value."""
+def _declination_clause(attrs: dict[str, Any]) -> str:
+    """Return the history clause for a dataset's ``magnetic_declination`` attributes."""
+    value = attrs.get("magnetic_declination")
     if value is None:
         return "declination=0.00° (assumed 0)"
     if isinstance(value, str):
-        # "UNK": no mooring position, so no declination was applied.
-        return "declination not applied (position unknown)"
+        # "UNK": no position or no declination model, so none was applied.
+        reason = attrs.get("magnetic_declination_comment", "position unknown")
+        return f"declination not applied ({reason})"
+    if str(attrs.get("magnetic_declination_method", "")).startswith(
+        "applied by the instrument"
+    ):
+        return f"declination={float(value):.2f}° applied by the instrument, not again"
     return f"declination={float(value):.2f}° (ppigrf IGRF)"
 
 
@@ -381,7 +406,22 @@ def _stage3_instrument(  # noqa: C901
     ds = apply_qc_tests(ds, scalar_gr, info["spike"], flat_line=info["flat_line"])
 
     if not is_target:
+        already_replaced = "pressure_orig" in ds.data_vars
         ds = _interpolate_if_stuck(ds, info, sources, target_time, history_notes)
+        if (
+            not already_replaced
+            and "pressure_orig" in ds.data_vars
+            and "salinity" in ds.data_vars
+        ):
+            # Salinity was made from the stuck pressure: make it again from the new one.
+            ds = compute_salinity_data(
+                ds.drop_vars(["salinity", "salinity_qc"], errors="ignore")
+            )
+            ds = apply_qc_tests(
+                ds,
+                {k: v for k, v in scalar_gr.items() if k == "salinity"},
+                {k: v for k, v in info["spike"].items() if k == "salinity"},
+            )
 
     ds = merge_salinity_parent_qc(ds)
 
@@ -448,12 +488,14 @@ def _stage3_instrument(  # noqa: C901
     if ds.attrs.get("coordinate_system") == "ENU" and coord_sys_before != "ENU":
         history_notes.append(
             f"BEAM→ENU rotation applied ({ds.attrs['coordinate_system_source']}), "
-            + _declination_clause(ds.attrs.get("magnetic_declination"))
+            + _declination_clause(ds.attrs)
         )
-    elif ds.attrs.get("magnetic_declination") == "UNK":
-        # No rotation happened (native ENU, or a BEAM dataset that stayed BEAM), but
-        # declination was not applied — record it so the history matches the "UNK" attr.
-        history_notes.append(_declination_clause("UNK"))
+    elif ds.attrs.get("magnetic_declination") == "UNK" or str(
+        ds.attrs.get("magnetic_declination_method", "")
+    ).startswith("applied by the instrument"):
+        # No rotation happened (native ENU, or a BEAM dataset that stayed BEAM): record
+        # why, so the history matches the attributes.
+        history_notes.append(_declination_clause(ds.attrs))
 
     # The originator's flags, translated to our table by meaning (kept separate
     # from ours: neither overwrites the other).
@@ -558,6 +600,8 @@ def stage3(
     # The caldip correction, when implemented, applies here — before the split — so a
     # sensorless target interpolates from already-corrected neighbours.
     sources, targets = _split_pressure_sources(instruments)
+    for src in sources:
+        src["pressure_qc"] = _source_pressure_qc(src)
     return {
         info["serial"]: _stage.stamp(
             as_stored(
