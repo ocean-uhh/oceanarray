@@ -17,18 +17,18 @@ from .. import physics
 from ..plotters.current import (
     draw_adcp_hodograph,
     draw_adcp_rose,
-    draw_adcp_velocity,
     draw_grid_hodograph,
     draw_grid_progressive_vector,
     draw_grid_rose,
     draw_instrument_rose,
     draw_rose_grid,
+    fig_instrument_adcp,
 )
 from ..plotters.diagnostic import (
     _CANONICAL_PANELS,  # noqa: F401  (re-exported for callers/tests)
-    _draw_pitch_roll,
     _instrument_panels,
     _panel_heights,
+    _plot_pitch_roll,
     draw_data_histogram,
     draw_instrument_spacing,
     draw_velocity_iqr_profile,
@@ -193,7 +193,7 @@ def _draw_instrument_panels(  # noqa: C901
         for ax, (vname, label, color, invert) in zip(axs, panels, strict=False):
             grid_despine(ax)
             if vname == "_pitch_roll_combo":
-                _draw_pitch_roll(ax, ds, time, tilt_limits(ds))
+                _plot_pitch_roll(ax, ds, time, tilt_limits(ds))
                 ax.set_ylabel(label)
                 ax.legend(loc="upper right", framealpha=0.8)
                 continue
@@ -749,7 +749,7 @@ def _make_adcp_velocity_b64(
     nc_path: Path | xr.Dataset, *, rule: dict | None = None
 ) -> str | None:
     """Return base64 PNG: stacked colour panels for ADCP per-instrument report."""
-    return render_b64(draw_adcp_velocity, nc_path, rule=rule, optional=True)
+    return render_b64(fig_instrument_adcp, nc_path, rule=rule, optional=True)
 
 
 def _make_adcp_rose_b64(nc_path: Path | xr.Dataset) -> str | None:

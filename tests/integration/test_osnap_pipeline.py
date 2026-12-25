@@ -350,7 +350,7 @@ def test_oceansites_adcp_to_stage3_and_stack(tmp_path):
 
 def test_adcp_velocity_axis_ends_at_the_last_bin_with_data(tmp_path):
     """An upward ADCP's range axis stops at its last bin with data, not its last bin."""
-    from oceanarray.plotters import draw_adcp_velocity
+    from oceanarray.plotters import fig_instrument_adcp
 
     raw, proc = _mooring(tmp_path, "cf1", CF1, [{**_CF1_ADCP, "orientation": "up"}])
     oa.run(
@@ -362,7 +362,7 @@ def test_adcp_velocity_axis_ends_at_the_last_bin_with_data(tmp_path):
     rng = s3["range"].values
     has_data = np.isfinite(s3["east_velocity"].values).any(axis=0)
     assert not has_data[-1]  # the originator masked the bins near the surface
-    fig = draw_adcp_velocity(s3)
+    fig = fig_instrument_adcp(s3)
     ax = fig.axes[0]
     half_cell = 0.5 * float(np.median(np.diff(rng)))
     assert ax.get_ylim() == pytest.approx((0.0, rng[has_data].max() + half_cell))
@@ -371,13 +371,13 @@ def test_adcp_velocity_axis_ends_at_the_last_bin_with_data(tmp_path):
 
     # East masked further out than north and up: the axis follows them.
     s3["east_velocity"][:, np.flatnonzero(has_data)[-1] - 2 :] = np.nan
-    ylim = draw_adcp_velocity(s3).axes[0].get_ylim()
+    ylim = fig_instrument_adcp(s3).axes[0].get_ylim()
     assert ylim == pytest.approx((0.0, rng[has_data].max() + half_cell))
 
 
 def test_adcp_velocity_hides_values_its_own_flags_mark_bad(tmp_path):
     """A velocity flagged 4 by its own flag variable is not drawn, nor scaled on."""
-    from oceanarray.plotters import draw_adcp_velocity
+    from oceanarray.plotters import fig_instrument_adcp
 
     raw, proc = _mooring(tmp_path, "cf1", CF1, [{**_CF1_ADCP, "orientation": "up"}])
     oa.run(
@@ -391,7 +391,7 @@ def test_adcp_velocity_hides_values_its_own_flags_mark_bad(tmp_path):
     flags = np.ones(east.shape, dtype="int8")
     flags[:, k] = 4
     s3["east_velocity_qc"] = (east.dims, flags)
-    mesh = draw_adcp_velocity(s3).axes[0].collections[0].get_array()
+    mesh = fig_instrument_adcp(s3).axes[0].collections[0].get_array()
     mesh = np.ma.filled(mesh, np.nan).reshape(east.shape[1], -1)
     assert not np.isfinite(mesh[k]).any()
     assert np.isfinite(mesh).any()

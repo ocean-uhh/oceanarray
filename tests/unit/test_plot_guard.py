@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
+from oceanarray.plotters import diagnostic
 from oceanarray.plotters.current import (
     draw_multi_aquadopp_trajectories,
     draw_speed_boxplot,
@@ -342,4 +343,19 @@ def test_grid_n2_without_a_latitude_warns(grid_ds, caplog):
     with caplog.at_level(logging.WARNING, logger="oceanarray"):
         fig = draw_grid_n2(grid_ds)
     assert "latitude unknown" in caplog.text
+    plt.close(fig)
+
+
+def test_windows_stage1_without_time_warns_and_draws(
+    microcat_stage3_path, tmp_path, caplog
+):
+    """A stage-1 file without ``time`` is left out with a warning; the figure still draws."""
+    stage1_nc = tmp_path / "stage1.nc"
+    xr.Dataset({"temperature": ("n", [1.0, 2.0])}).to_netcdf(stage1_nc)
+    with caplog.at_level("WARNING", logger="oceanarray.plotters.diagnostic"):
+        fig = diagnostic.draw_windows(
+            microcat_stage3_path, "microcat", stage1_nc=stage1_nc
+        )
+    assert fig is not None
+    assert "stage-1 record not drawn" in caplog.text
     plt.close(fig)

@@ -12,7 +12,7 @@ import pytest
 import xarray as xr
 
 from oceanarray.config import parameters as params
-from oceanarray.plotters import draw_adcp_velocity
+from oceanarray.plotters import fig_instrument_adcp
 from oceanarray.plotters.colorbars import colorbar_extend
 from oceanarray.plotters.helpers import VELOCITY_CMAP, symmetric_limit
 from oceanarray.plotters.ticks import direction_ticks
@@ -43,7 +43,7 @@ def test_symmetric_limit_takes_the_2nd_and_98th_percentiles():
 
 
 def test_adcp_velocity_arrows_mark_only_the_cut_ends():
-    fig = draw_adcp_velocity(str(_ADCP))
+    fig = fig_instrument_adcp(str(_ADCP))
     meshes = _velocity_meshes(fig)
     assert meshes and VELOCITY_CMAP == "RdBu_r"
     for mesh in meshes:
@@ -88,7 +88,7 @@ def test_direction_ticks_use_a_compass_step():
 def test_adcp_direction_colorbar_ticks_on_the_compass_step():
     """The ADCP figure's direction colorbar ticks every 90°, not every other color level."""
     with xr.open_dataset(_ADCP) as ds:
-        fig = draw_adcp_velocity(ds)
+        fig = fig_instrument_adcp(ds)
     try:
         bars = [ax for ax in fig.axes if "°" in (ax.get_title() + ax.get_ylabel())]
         ticks = [t for ax in bars for t in ax.get_yticks() if 0 <= t <= 360]

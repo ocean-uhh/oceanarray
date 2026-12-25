@@ -8,23 +8,25 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 ## [Unreleased]
 
 ### Added
-- `plotters.section_panels.plot_section`, the shared mesh-and-colorbar core the grid section figures draw through; no figure changes (#NNN).
+- `plotters.section_panels.plot_section`, the shared mesh-and-colorbar core the grid section figures draw through; no figure changes (#202).
 
 ### Changed
+- `draw_adcp_velocity` is now `fig_instrument_adcp` (it makes a whole figure) and draws its panels through `plot_section` (the direction panel keeps its own 20-color mesh), split into named helpers; `plot_section` takes `ticks=`. No figure changes (#208).
 - Stack cat figures and the Grid cat sections show every record; the current roses and the Grid cat median profiles still leave out short ones.
 
 ### Deprecated
-- `plotters.primitives.pcolormesh_panel` (draw through `plotters.section_panels.plot_section` with `plotters.colorbars.label_colorbar`); removed in 0.9.0 (#203).
+- `plotters.draw_adcp_velocity`: use `plotters.fig_instrument_adcp`, the same function; removed in 0.10.0 (#208).
+- `plotters.primitives.pcolormesh_panel` (draw through `plotters.section_panels.plot_section` with `plotters.colorbars.label_colorbar`); removed in 0.10.0 (#203).
 
 ### Fixed
-- Every report page carries the generated-by footer, including the array pages (#NNN).
-- RDI ADCPs with their own declination setting (EB) are no longer corrected twice; rerun stage 3 (#NNN).
-- `pointing_down: true` is applied to Nortek files recorded in XYZ, not only BEAM. Rerun from stage 1 (#NNN).
-- Without the declination model, velocities stay magnetic and the file records `magnetic_declination = "UNK"`, instead of a silent 0° (#NNN).
-- Pressure interpolated from a source that stopped or was flagged bad is no longer used; rerun stage 3 (#NNN).
-- The flat-line test uses a time window (`suspect_seconds`, `fail_seconds`) and skips interpolated pressure, so good values are no longer flagged bad; rerun stage 3 (#NNN).
-- Above 1 Hz the range and spike flags are kept when the flat-line test cannot run (#NNN).
-- Salinity is made again when stage 3 replaces a stuck pressure (#NNN).
+- Every report page carries the generated-by footer, including the array pages (#201).
+- RDI ADCPs with their own declination setting (EB) are no longer corrected twice; rerun stage 3 (#207).
+- `pointing_down: true` is applied to Nortek files recorded in XYZ, not only BEAM. Rerun from stage 1 (#207).
+- Without the declination model, velocities stay magnetic and the file records `magnetic_declination = "UNK"`, instead of a silent 0° (#207).
+- Pressure interpolated from a source that stopped or was flagged bad is no longer used; rerun stage 3 (#207).
+- The flat-line test uses a time window (`suspect_seconds`, `fail_seconds`) and skips interpolated pressure, so good values are no longer flagged bad; rerun stage 3 (#207).
+- Above 1 Hz the range and spike flags are kept when the flat-line test cannot run (#207).
+- Salinity is made again when stage 3 replaces a stuck pressure (#207).
 
 ---
 

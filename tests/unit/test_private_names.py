@@ -8,9 +8,9 @@ import oceanarray
 
 _ROOT = pathlib.Path(oceanarray.__file__).parent
 # Retired: variant spellings and vague verbs (each replaced by a verb that says what
-# comes back), and the `_fig` suffix (Figure-returners are `draw_<what>`).
+# comes back), and the `_fig` suffix (Figure-returners are `fig_<what>`).
 _RETIRED = re.compile(
-    r"^_(fmt|normalize|sanitize|get|find|load|clean|plot)_"
+    r"^_(fmt|normalize|sanitize|get|find|load|clean)_"
     r"|^_(draw|make)_\w*_fig(_b64s?)?$"
 )
 
@@ -46,7 +46,7 @@ def test_no_retired_private_names():
 
 
 def test_no_public_draw_fig_names():
-    """Public Figure-returners are ``draw_<what>``, without a ``_fig`` suffix."""
+    """Public figure-returners are ``fig_<what>``; no ``draw_<what>_fig`` names."""
     bad = []
     for path in sorted(_ROOT.rglob("*.py")):
         if {"_vendored", "legacy"} & set(path.parts):

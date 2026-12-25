@@ -24,11 +24,12 @@ def plot_section(
     y: np.ndarray,
     z: np.ndarray,
     *,
-    cmap: str,
+    cmap: Any,
     bounds: np.ndarray,
     extend: str = "neither",
     cax: Any = None,
     colorbar: bool = True,
+    ticks: np.ndarray | None = None,
     shading: str = "nearest",
     pad: float = 0.02,
 ) -> tuple[Any, Any]:
@@ -47,8 +48,8 @@ def plot_section(
         for ``shading="flat"``.
     z : numpy.ndarray
         The field, shaped to *x* and *y*.
-    cmap : str
-        Colormap name.
+    cmap : str or matplotlib.colors.Colormap
+        Colormap or its name.
     bounds : numpy.ndarray
         Discrete colour boundaries (from
         :func:`~oceanarray.plotters.colorbars.nice_colorbar_bounds`); the colorbar
@@ -61,6 +62,8 @@ def plot_section(
     colorbar : bool, optional
         Draw the colorbar; ``False`` returns ``(pc, None)`` for a panel that
         shares one bar with others (the velocity components).
+    ticks : numpy.ndarray, optional
+        Colorbar tick positions; default the round values within *bounds*.
     shading : str, optional
         ``pcolormesh`` shading: ``"flat"`` with edge coordinates, else ``"nearest"``.
     pad : float, optional
@@ -77,7 +80,8 @@ def plot_section(
     pc = ax.pcolormesh(x, y, z, shading=shading, cmap=cmap, norm=norm)
     if not colorbar:
         return pc, None
-    ticks = nice_ticks(float(bounds[0]), float(bounds[-1]))
+    if ticks is None:
+        ticks = nice_ticks(float(bounds[0]), float(bounds[-1]))
     if cax is not None:
         cb = ax.figure.colorbar(pc, cax=cax, ticks=ticks, extend=extend)
     else:
