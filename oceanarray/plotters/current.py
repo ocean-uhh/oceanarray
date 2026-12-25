@@ -16,7 +16,7 @@ import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
-from matplotlib.collections import LineCollection
+from matplotlib.collections import LineCollection, QuadMesh
 
 from oceanarray import _deprecated, mask_flags, paths
 from oceanarray.config import labels
@@ -1337,12 +1337,17 @@ def _plot_adcp_panel(
     range_coord: np.ndarray,
     data2d: np.ndarray,
     abs_max: float,
-) -> None:
+) -> QuadMesh:
     """Draw one ADCP (N_BINS, time) field on *ax* with its labelled colorbar.
 
     Through :func:`~oceanarray.plotters.section_panels.plot_section`, except the
-    cyclic direction panel, whose 20-colour map needs its own norm. Arrows mark the
+    cyclic direction panel, whose 20-color map needs its own norm. Arrows mark the
     ends a velocity or speed panel passes.
+
+    Returns
+    -------
+    matplotlib.collections.QuadMesh
+        The panel's mesh.
     """
     fv = data2d.ravel()
     fv = fv[np.isfinite(fv)]
@@ -1356,7 +1361,7 @@ def _plot_adcp_panel(
         extend = "neither"
         if panel_type == "div" or var == "current_speed":
             _, extend = cut_norm(bounds, fv)
-        _, cb = plot_section(
+        pc, cb = plot_section(
             ax,
             time,
             range_coord,
@@ -1367,6 +1372,7 @@ def _plot_adcp_panel(
             ticks=bounds[::2],
         )
     cb.set_label(cb_label)
+    return pc
 
 
 def draw_adcp_rose(  # noqa: C901

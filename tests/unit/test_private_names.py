@@ -46,7 +46,7 @@ def test_no_retired_private_names():
 
 
 def test_no_public_draw_fig_names():
-    """Public Figure-returners are ``draw_<what>``, without a ``_fig`` suffix."""
+    """Public figure-returners are ``fig_<what>``; no ``draw_<what>_fig`` names."""
     bad = []
     for path in sorted(_ROOT.rglob("*.py")):
         if {"_vendored", "legacy"} & set(path.parts):

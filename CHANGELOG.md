@@ -11,11 +11,11 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 - `plotters.section_panels.plot_section`, the shared mesh-and-colorbar core the grid section figures draw through; no figure changes (#202).
 
 ### Changed
-- `draw_adcp_velocity` is now `fig_instrument_adcp` (it makes a whole figure) and draws its panels through `plot_section` (the direction panel keeps its own 20-color mesh), split into named helpers; `plot_section` takes `ticks=`. No figure changes (#NNN).
+- `draw_adcp_velocity` is now `fig_instrument_adcp` (it makes a whole figure) and draws its panels through `plot_section` (the direction panel keeps its own 20-color mesh), split into named helpers; `plot_section` takes `ticks=`. No figure changes (#208).
 - Stack cat figures and the Grid cat sections show every record; the current roses and the Grid cat median profiles still leave out short ones.
 
 ### Deprecated
-- `plotters.draw_adcp_velocity`: use `plotters.fig_instrument_adcp`, the same function; removed in 0.10.0 (#NNN).
+- `plotters.draw_adcp_velocity`: use `plotters.fig_instrument_adcp`, the same function; removed in 0.10.0 (#208).
 - `plotters.primitives.pcolormesh_panel` (draw through `plotters.section_panels.plot_section` with `plotters.colorbars.label_colorbar`); removed in 0.10.0 (#203).
 
 ### Fixed
