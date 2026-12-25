@@ -28,7 +28,6 @@ from oceanarray.plotters.current import (
     draw_adcp_progressive_vector,
     draw_adcp_rose,
     draw_adcp_trajectories,
-    draw_adcp_velocity,
     draw_aquadopp_speed_profile,
     draw_grid_hodograph,
     draw_grid_progressive_vector,
@@ -41,6 +40,7 @@ from oceanarray.plotters.current import (
     draw_rose_grid,
     draw_speed_boxplot,
     draw_temperature_trajectory,
+    fig_instrument_adcp,
 )
 
 # ---------------------------------------------------------------------------
@@ -118,7 +118,6 @@ __all__ = [
     "draw_grid_rose",
     "draw_grid_progressive_vector",
     "draw_grid_trajectory",
-    "draw_adcp_velocity",
     "draw_adcp_rose",
     "draw_adcp_hodograph",
     "draw_grid_hodograph",
@@ -132,6 +131,7 @@ __all__ = [
     "draw_velocity_iqr_profile",
     # fig_* — T-S
     "fig_ts_diagram",
+    "fig_instrument_adcp",
     "fig_ts_heatmap",
     # draw_* — isopycnal
     "draw_isopycnal_ts",
@@ -150,5 +150,6 @@ __getattr__ = _deprecated.moved_names(
         "draw_ts_diagram": lambda: _draw_ts_diagram,
         "draw_stack_ts_diagram": lambda: fig_ts_diagram,
         "draw_grid_ts_diagram": lambda: _draw_grid_ts_diagram,
+        "draw_adcp_velocity": lambda: fig_instrument_adcp,
     },
 )

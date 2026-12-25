@@ -3,7 +3,7 @@
 Roses (:func:`draw_instrument_rose`, :func:`draw_rose_grid`, :func:`draw_grid_rose`,
 :func:`draw_adcp_rose`), progressive vectors (:func:`draw_grid_progressive_vector`),
 hodographs (:func:`draw_adcp_hodograph`, :func:`draw_grid_hodograph`), ADCP sections
-(:func:`draw_adcp_velocity`) and Aquadopp tilt (:func:`draw_aquadopp_tilt_panels`).
+(:func:`fig_instrument_adcp`) and Aquadopp tilt (:func:`draw_aquadopp_tilt_panels`).
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from oceanarray.plotters.primitives import (
     square_limits,
     ytick_reserve_in,
 )
+from oceanarray.plotters.section_panels import plot_section
 from oceanarray.plotters.ticks import direction_ticks
 from oceanarray.reports._vendored import design_tokens as report_tokens
 
@@ -1158,7 +1159,7 @@ draw_multi_aquadopp_trajectories = draw_multi_aquadopp_progressive_vector
 draw_adcp_trajectories = draw_adcp_progressive_vector
 
 
-def draw_adcp_velocity(  # noqa: C901
+def fig_instrument_adcp(
     nc_path: str,
     *,
     width_in: float = report_tokens.W_FULL,
@@ -1189,163 +1190,183 @@ def draw_adcp_velocity(  # noqa: C901
     matplotlib.figure.Figure or None
         None without velocity or ``range``.
     """
-    # (varname, label, panel_type)  — panel_type: "div" | "seq" | "cyc"
-    _COMPONENTS = [
-        ("east_velocity", f"East velocity ({unit_label('m s-1')})", "div"),
-        ("north_velocity", f"North velocity ({unit_label('m s-1')})", "div"),
-        ("up_velocity", f"Up velocity ({unit_label('m s-1')})", "div"),
-        ("error_velocity", f"Error velocity ({unit_label('m s-1')})", "div"),
-        ("current_speed", f"Current speed ({unit_label('m s-1')})", "seq"),
-        ("current_direction", f"Current direction ({unit_label('degrees')}T)", "cyc"),
-        ("bin_pressure", f"Bin pressure ({unit_label('dbar')})", "seq"),
-    ]
-
     with helpers.as_dataset(nc_path) as ds:
-        # Compute speed and direction from east/north if both present
-        arrays = {}
-        for v in ds.data_vars:
-            arrays[v] = ds[v]
-        if "east_velocity" in ds and "north_velocity" in ds:
-            e = ds["east_velocity"].values.astype(float)
-            n = ds["north_velocity"].values.astype(float)
-            # Direction the water flows toward, clockwise from north.
-            spd, dirn = speed_direction(e, n)
-            arrays["current_speed"] = spd
-            arrays["current_direction"] = dirn
-
-        # Hide what the rule hides: each velocity by its own flags, the
-        # originator's and the ADCP flags (masking.flagged); speed and direction
-        # where east or north is hidden; any other (time, N_BINS) array by
-        # seabed_qc. Applied before the panels and their percentile scales.
-        rule = rule or mask_flags.from_attrs(ds.attrs)
-        hidden = {
-            v: masking.flagged(ds, v, rule)
-            for v in (*sorted(mask_flags.VELOCITY_GROUP), "error_velocity")
-            if v in ds.data_vars
-        }
-        if "east_velocity" in hidden and "north_velocity" in hidden:
-            either = hidden["east_velocity"] | hidden["north_velocity"]
-            hidden.setdefault("current_speed", either)
-            hidden.setdefault("current_direction", either)
-        seabed = (
-            np.isin(ds["seabed_qc"].values, mask_flags.flags_for(rule, "east_velocity"))
-            if "seabed_qc" in ds.data_vars
-            else None
-        )
-        masked_arrays = {}
-        for k, v in arrays.items():
-            arr = v if isinstance(v, np.ndarray) else v.values
-            hide = hidden.get(k)
-            if hide is None and seabed is not None and arr.shape == seabed.shape:
-                hide = seabed
-            if hide is not None and arr.ndim >= 1 and arr.shape == hide.shape:
-                arr = arr.astype(float).copy()
-                arr[hide] = np.nan
-            masked_arrays[k] = arr
-        arrays = masked_arrays
-
-        present = [(v, lbl, pt) for v, lbl, pt in _COMPONENTS if v in arrays]
+        arrays = _build_adcp_arrays(ds, rule)
+        present = [(v, lbl, pt) for v, lbl, pt in _ADCP_PANELS if v in arrays]
         if not present:
             return None
-
         time = ds["time"].values
-
-        if "range" in ds.coords:
-            range_coord = ds["range"].values
-        else:
-            range_coord = None
-            for v, _, _ in present:
-                if v not in ds:
-                    continue
-                for dim in ds[v].dims:
-                    if dim == "time":
-                        continue
-                    for _cn, cda in ds.coords.items():
-                        if cda.dims == (dim,):
-                            range_coord = cda.values
-                            break
-                    if range_coord is not None:
-                        break
-                if range_coord is not None:
-                    break
+        range_coord = _resolve_range_coord(ds, present)
         if range_coord is None:
             return None
-
         # One symmetric limit for all the velocity components; speed, direction and
         # bin pressure take their own in _velocity_panel_style.
         abs_max = symmetric_limit(
             *(np.asarray(arrays[v]) for v, _, pt in present if pt == "div")
         )
-
         orientation = ds.attrs.get("orientation_yaml") or ds.attrs.get(
             "orientation_instrument"
         )
         if str(orientation).lower() not in ("up", "down"):
             logger.warning(f"ADCP velocity panels omitted: orientation {orientation!r}")
             return None
-
-        n = len(present)
-        fig, axes = plt.subplots(
-            n, 1, figsize=(width_in, 3.5 * n), sharex=True, squeeze=False
-        )
-
         looking_down = str(orientation).lower() == "down"
         ylabel = "Range (m, ↓ deeper)" if looking_down else "Range (m from transducer)"
+        range_max = _range_extent(ds, arrays, range_coord)
 
-        # The axis ends at the far edge of the last bin with velocity data that is
-        # ever above the seabed (seabed_qc 1): an upward-looking ADCP never sees
-        # the seabed, so its bins past the surface end only where the data do.
-        shown = np.ones(len(range_coord), dtype=bool)
-        if "seabed_qc" in ds.data_vars:
-            shown &= np.any(ds["seabed_qc"].values == 1, axis=0)
-        vel_vars = [
-            v for v in ("east_velocity", "north_velocity", "up_velocity") if v in arrays
-        ]
-        if vel_vars:
-            shown &= np.any(
-                [np.isfinite(np.asarray(arrays[v])).any(axis=0) for v in vel_vars],
-                axis=0,
-            )
-        range_max = float(
-            range_coord[shown].max() if shown.any() else range_coord.max()
+        fig, axes = plt.subplots(
+            len(present),
+            1,
+            figsize=(width_in, 3.5 * len(present)),
+            sharex=True,
+            squeeze=False,
         )
-        if len(range_coord) > 1:
-            range_max += 0.5 * float(np.nanmedian(np.abs(np.diff(range_coord))))
-
         for ax, (var, label, pt) in zip(axes[:, 0], present, strict=False):
-            raw = arrays[var]
-            data2d = raw if isinstance(raw, np.ndarray) else raw.values
-            # Ensure (time, N_BINS) then transpose to (N_BINS, time) for pcolormesh
+            data2d = np.asarray(arrays[var])
+            # (time, N_BINS) to (N_BINS, time) for the mesh.
             if data2d.shape[0] != len(time):
                 data2d = data2d.T
-            data2d = data2d.T  # now (N_BINS, time)
-
-            fv = data2d.ravel()
-            fv = fv[np.isfinite(fv)]
-            bounds, norm, cmap, cb_label = _velocity_panel_style(var, fv, abs_max)
-            # Arrows on the ends a cut panel passes; direction is cyclic, never cut.
-            extend = "neither"
-            if pt == "div" or var == "current_speed":
-                norm, extend = cut_norm(bounds, fv)
-            pc = ax.pcolormesh(
-                time, range_coord, data2d, shading="nearest", cmap=cmap, norm=norm
-            )
-            ticks = direction_ticks() if var == "current_direction" else bounds[::2]
-            cb = fig.colorbar(pc, ax=ax, pad=0.02, ticks=ticks, extend=extend)
-            cb.set_label(cb_label)
+            _plot_adcp_panel(ax, var, pt, time, range_coord, data2d.T, abs_max)
             ax.set_ylabel(ylabel)
             plot_title(ax, label)
             grid_despine(ax)
-            # Show from 0 (includes blanking zone) to the last bin with data.
-            # set_ylim with reversed args inverts for downward-looking.
-            if looking_down:
-                ax.set_ylim(range_max, 0.0)
-            else:
-                ax.set_ylim(0.0, range_max)
-
+            # From 0 (the blanking zone) to the last bin with data; reversed limits
+            # invert the axis for a downward-looking ADCP.
+            ax.set_ylim((range_max, 0.0) if looking_down else (0.0, range_max))
         date_axis(axes[-1, 0])
-
         return fig
+
+
+#: The ADCP velocity panels: (variable, label, panel type "div" | "seq" | "cyc").
+_ADCP_PANELS = [
+    ("east_velocity", f"East velocity ({unit_label('m s-1')})", "div"),
+    ("north_velocity", f"North velocity ({unit_label('m s-1')})", "div"),
+    ("up_velocity", f"Up velocity ({unit_label('m s-1')})", "div"),
+    ("error_velocity", f"Error velocity ({unit_label('m s-1')})", "div"),
+    ("current_speed", f"Current speed ({unit_label('m s-1')})", "seq"),
+    ("current_direction", f"Current direction ({unit_label('degrees')}T)", "cyc"),
+    ("bin_pressure", f"Bin pressure ({unit_label('dbar')})", "seq"),
+]
+
+
+def _build_adcp_arrays(ds: xr.Dataset, rule: dict | None) -> dict[str, np.ndarray]:
+    """Return the ADCP's arrays, with speed and direction added and what *rule* hides set to NaN.
+
+    Each velocity is hidden by its own flags, the originator's and the ADCP flags
+    (:func:`~oceanarray.pipeline.masking.flagged`); speed and direction where east
+    or north is hidden; any other (time, N_BINS) array by ``seabed_qc``.
+    """
+    arrays: dict[str, np.ndarray] = {v: ds[v].values for v in ds.data_vars}
+    if "east_velocity" in ds and "north_velocity" in ds:
+        # Direction the water flows toward, clockwise from north.
+        arrays["current_speed"], arrays["current_direction"] = speed_direction(
+            ds["east_velocity"].values.astype(float),
+            ds["north_velocity"].values.astype(float),
+        )
+    rule = rule or mask_flags.from_attrs(ds.attrs)
+    hidden = {
+        v: masking.flagged(ds, v, rule)
+        for v in (*sorted(mask_flags.VELOCITY_GROUP), "error_velocity")
+        if v in ds.data_vars
+    }
+    if "east_velocity" in hidden and "north_velocity" in hidden:
+        either = hidden["east_velocity"] | hidden["north_velocity"]
+        hidden.setdefault("current_speed", either)
+        hidden.setdefault("current_direction", either)
+    seabed = (
+        np.isin(ds["seabed_qc"].values, mask_flags.flags_for(rule, "east_velocity"))
+        if "seabed_qc" in ds.data_vars
+        else None
+    )
+    for k, arr in arrays.items():
+        hide = hidden.get(k)
+        if hide is None and seabed is not None and arr.shape == seabed.shape:
+            hide = seabed
+        if hide is not None and arr.ndim >= 1 and arr.shape == hide.shape:
+            arr = arr.astype(float).copy()
+            arr[hide] = np.nan
+            arrays[k] = arr
+    return arrays
+
+
+def _resolve_range_coord(ds: xr.Dataset, present: list[tuple]) -> np.ndarray | None:
+    """Return the ADCP's range coordinate: ``range``, else the 1-D coordinate of a panel's bin dimension."""
+    if "range" in ds.coords:
+        return ds["range"].values
+    for v, _, _ in present:
+        if v not in ds:
+            continue
+        for dim in ds[v].dims:
+            if dim == "time":
+                continue
+            for cda in ds.coords.values():
+                if cda.dims == (dim,):
+                    return cda.values
+    return None
+
+
+def _range_extent(
+    ds: xr.Dataset, arrays: dict[str, np.ndarray], range_coord: np.ndarray
+) -> float:
+    """Return the far edge of the last bin with velocity data that is ever above the seabed.
+
+    An upward-looking ADCP never sees the seabed (``seabed_qc`` 1 throughout), so
+    its bins past the surface end only where the data do.
+    """
+    shown = np.ones(len(range_coord), dtype=bool)
+    if "seabed_qc" in ds.data_vars:
+        shown &= np.any(ds["seabed_qc"].values == 1, axis=0)
+    vel_vars = [
+        v for v in ("east_velocity", "north_velocity", "up_velocity") if v in arrays
+    ]
+    if vel_vars:
+        shown &= np.any(
+            [np.isfinite(np.asarray(arrays[v])).any(axis=0) for v in vel_vars], axis=0
+        )
+    range_max = float(range_coord[shown].max() if shown.any() else range_coord.max())
+    if len(range_coord) > 1:
+        range_max += 0.5 * float(np.nanmedian(np.abs(np.diff(range_coord))))
+    return range_max
+
+
+def _plot_adcp_panel(
+    ax: plt.Axes,
+    var: str,
+    panel_type: str,
+    time: np.ndarray,
+    range_coord: np.ndarray,
+    data2d: np.ndarray,
+    abs_max: float,
+) -> None:
+    """Draw one ADCP (N_BINS, time) field on *ax* with its labelled colorbar.
+
+    Through :func:`~oceanarray.plotters.section_panels.plot_section`, except the
+    cyclic direction panel, whose 20-colour map needs its own norm. Arrows mark the
+    ends a velocity or speed panel passes.
+    """
+    fv = data2d.ravel()
+    fv = fv[np.isfinite(fv)]
+    bounds, norm, cmap, cb_label = _velocity_panel_style(var, fv, abs_max)
+    if var == "current_direction":
+        pc = ax.pcolormesh(
+            time, range_coord, data2d, shading="nearest", cmap=cmap, norm=norm
+        )
+        cb = ax.figure.colorbar(pc, ax=ax, pad=0.02, ticks=direction_ticks())
+    else:
+        extend = "neither"
+        if panel_type == "div" or var == "current_speed":
+            _, extend = cut_norm(bounds, fv)
+        _, cb = plot_section(
+            ax,
+            time,
+            range_coord,
+            data2d,
+            cmap=cmap,
+            bounds=bounds,
+            extend=extend,
+            ticks=bounds[::2],
+        )
+    cb.set_label(cb_label)
 
 
 def draw_adcp_rose(  # noqa: C901
@@ -2394,3 +2415,9 @@ def draw_direction_profile_by_deployment(  # noqa: C901
     )
     plot_title(ax, "Current direction by depth and deployment")
     return fig
+
+
+#: Released names now renamed: each still imports, warning, until 0.10.0.
+__getattr__ = _deprecated.moved_names(
+    __name__, {"draw_adcp_velocity": lambda: fig_instrument_adcp}
+)

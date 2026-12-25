@@ -605,13 +605,14 @@ Python name goes in ``_deprecated.RENAMED`` and is wrapped with
 ``_deprecated.alias``; a renamed CLI flag uses ``cli._deprecate.DeprecatedAlias``
 with ``help=argparse.SUPPRESS``. The removal release is one constant,
 ``_deprecated.REMOVED_IN``; a moved module's alias names that constant too, and
-the migration page lists every entry (a test checks it). A name deprecated
-during 0.7.x (0.7.0, 0.7.1, …) is removed in 0.8.0: the next minor release,
-never a patch release. A name deprecated during 0.8.x goes in the second table,
-``_deprecated.RENAMED_NEXT``, removed in the second constant,
-``_deprecated.REMOVED_IN_NEXT`` (0.9.0). At each removal release the first
-table's entries and the code behind them go, and the second table becomes the
-first. A
+the migration page lists every entry (a test checks it). A deprecated name is
+removed two minor releases after the one that deprecates it, never in a patch
+release; one minor release only when its shim cannot reproduce the old output.
+Names deprecated during 0.7.x keep their promised removal in 0.8.0. A name
+deprecated during 0.8.x goes in the second table, ``_deprecated.RENAMED_NEXT``,
+removed in the second constant, ``_deprecated.REMOVED_IN_NEXT`` (0.10.0). At
+each removal release the first table's entries and the code behind them go, and
+the second table becomes the first. A
 renamed keyword is written ``<function>(<old keyword>=)``: the old keyword
 becomes keyword-only, positional calls keep working, and
 ``_deprecated.resolve_keyword`` warns and returns the argument given. When the
@@ -621,7 +622,7 @@ an old keyword, with one warning (``<function>(positional arguments)``).
 A deprecated function's docstring is one line: what it does, the release that
 deprecates it, the release that removes it and the replacement, with no
 Parameters section (``Draw a section panel (deprecated in 0.8.0, removed in
-0.9.0); use :func:`plot_section`.``).
+0.10.0); use :func:`plot_section`.``).
 
 .. code-block:: python
 
@@ -977,11 +978,15 @@ The rest:
        - pieces from several deployments, end to end or merged into one
      * - ``_rename_<what>(ds)``, ``_to_canonical_<form>(ds)``
        - renamed variables; a foreign layout in ours
+     * - ``_plot_<what>(ax, …)``
+       - one complete panel, as ``plot_`` (the mappable or ``None``)
+     * - ``_draw_<what>(ax, …)``
+       - one element added to a panel, as ``draw_``
      * - a noun (``_time_axis_bounds``)
        - a computed result
 
   Retired prefixes ``_fmt_``, ``_normalize_``, ``_sanitize_``, ``_get_``,
-  ``_find_``, ``_load_``, ``_clean_``, ``_plot_`` fail ``test_private_names.py``.
+  ``_find_``, ``_load_`` and ``_clean_`` fail ``test_private_names.py``.
   A private helper is used inside its own subpackage only (section 2).
 - **Arguments**: the one or two things a function works on are positional; every
   option is keyword-only, after ``*``: ``process(mooring_path, paths, *,

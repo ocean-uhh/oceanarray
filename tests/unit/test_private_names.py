@@ -8,9 +8,9 @@ import oceanarray
 
 _ROOT = pathlib.Path(oceanarray.__file__).parent
 # Retired: variant spellings and vague verbs (each replaced by a verb that says what
-# comes back), and the `_fig` suffix (Figure-returners are `draw_<what>`).
+# comes back), and the `_fig` suffix (Figure-returners are `fig_<what>`).
 _RETIRED = re.compile(
-    r"^_(fmt|normalize|sanitize|get|find|load|clean|plot)_"
+    r"^_(fmt|normalize|sanitize|get|find|load|clean)_"
     r"|^_(draw|make)_\w*_fig(_b64s?)?$"
 )
 

@@ -19,7 +19,7 @@ from typing import Any, TypeVar
 REMOVED_IN = "0.8.0"
 
 #: The release that removes every name in :data:`RENAMED_NEXT`.
-REMOVED_IN_NEXT = "0.9.0"
+REMOVED_IN_NEXT = "0.10.0"
 
 #: The deprecation key for a mooring folder given where a verb takes its mooring_path.
 FOLDER_GIVEN = "a mooring folder in place of a verb's mooring_path"
@@ -401,6 +401,10 @@ RENAMED: dict[str, str] = {
 
 #: Old dotted name -> what to use instead, for names deprecated during 0.8.
 RENAMED_NEXT: dict[str, str] = {
+    "oceanarray.plotters.draw_adcp_velocity": "oceanarray.plotters.fig_instrument_adcp",
+    "oceanarray.plotters.current.draw_adcp_velocity": (
+        "oceanarray.plotters.fig_instrument_adcp"
+    ),
     "oceanarray.plotters.primitives.pcolormesh_panel": (
         "oceanarray.plotters.section_panels.plot_section with "
         "oceanarray.plotters.colorbars.label_colorbar"

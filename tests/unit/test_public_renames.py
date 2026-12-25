@@ -131,7 +131,9 @@ def _panel(**kw) -> np.ndarray:
     with (
         warnings.catch_warnings()
     ):  # the function itself is deprecated; test data= here
-        warnings.filterwarnings("ignore", message=".*removed in 0.9.0")
+        warnings.filterwarnings(
+            "ignore", message=f".*removed in {_deprecated.REMOVED_IN_NEXT}"
+        )
         pc = primitives.pcolormesh_panel(
             fig, ax, time=time, pressure=pressure, title="T", **kw
         )
@@ -140,11 +142,29 @@ def _panel(**kw) -> np.ndarray:
     return out
 
 
+@pytest.mark.parametrize(
+    "module", ["oceanarray.plotters", "oceanarray.plotters.current"]
+)
+def test_draw_adcp_velocity_is_fig_instrument_adcp(module):
+    """The old name warns it is removed in REMOVED_IN_NEXT and is the same function."""
+    import importlib
+
+    from oceanarray.plotters import fig_instrument_adcp
+
+    with pytest.warns(
+        DeprecationWarning, match=f"removed in {_deprecated.REMOVED_IN_NEXT}"
+    ):
+        old = importlib.import_module(module).draw_adcp_velocity
+    assert old is fig_instrument_adcp
+
+
 def test_pcolormesh_panel_itself_is_deprecated():
-    """The whole helper warns it is removed in 0.9.0, and still draws."""
+    """The whole helper warns it is removed in REMOVED_IN_NEXT, and still draws."""
     values, pressure = _grid_temperature()
     fig, ax = plt.subplots()
-    with pytest.warns(DeprecationWarning, match="removed in 0.9.0"):
+    with pytest.warns(
+        DeprecationWarning, match=f"removed in {_deprecated.REMOVED_IN_NEXT}"
+    ):
         pc = primitives.pcolormesh_panel(
             fig, ax, values, _grid()["time"].values, pressure, title="T"
         )
