@@ -23,7 +23,7 @@ import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import numpy as np
-from matplotlib.collections import LineCollection
+from matplotlib.collections import LineCollection, PolyCollection
 
 from oceanarray import _deprecated
 from oceanarray.reports._vendored import design_tokens as report_tokens
@@ -932,6 +932,57 @@ def label_line_ends(
             color=colors[serial],
             annotation_clip=False,
         )
+
+
+def draw_quantile_band(
+    ax: plt.Axes,
+    y: np.ndarray,
+    lower: np.ndarray,
+    upper: np.ndarray,
+    *,
+    color: str,
+    alpha: float,
+    median: np.ndarray | None = None,
+    edge_linestyle: str | None = None,
+    label: str | None = None,
+    median_label: str | None = None,
+) -> PolyCollection:
+    """Shade a profile's range between two quantiles, with its median and edges as lines.
+
+    The band runs from *lower* to *upper* along *y* (the vertical axis); the median
+    is drawn 1.5 points wide and each edge 0.6 points wide, all in *color*.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        The panel to draw on.
+    y : numpy.ndarray
+        Vertical positions, such as pressure or depth, shape ``(n,)``.
+    lower, upper : numpy.ndarray
+        The band's edges at each *y*, shape ``(n,)``.
+    color : str
+        Color of the band and its lines.
+    alpha : float
+        Opacity of the band.
+    median : numpy.ndarray or None, optional
+        The median at each *y*; no median line when None.
+    edge_linestyle : str or None, optional
+        Line style of the edges, such as ``":"``; no edge lines when None.
+    label, median_label : str or None, optional
+        Legend labels of the band and of the median line.
+
+    Returns
+    -------
+    matplotlib.collections.PolyCollection
+        The band.
+    """
+    band = ax.fill_betweenx(y, lower, upper, color=color, alpha=alpha, label=label)
+    if median is not None:
+        ax.plot(median, y, color=color, linewidth=1.5, label=median_label)
+    if edge_linestyle is not None:
+        for edge in (lower, upper):
+            ax.plot(edge, y, color=color, linewidth=0.6, linestyle=edge_linestyle)
+    return band
 
 
 def _colorbar_norm(
