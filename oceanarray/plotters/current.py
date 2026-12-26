@@ -625,28 +625,32 @@ def fig_stack_speed_profile(
     instr_types = ds[instr_type_var].values
     serials = ds[serial_var].values
     habs = ds[hab_var].values
-    aqd_idx = [ii for ii, tt in enumerate(instr_types) if str(tt).lower() == "aquadopp"]
+    aquadopp_idx = [
+        ii for ii, tt in enumerate(instr_types) if str(tt).lower() == "aquadopp"
+    ]
 
-    if not aqd_idx:
+    if not aquadopp_idx:
         return None
 
     # Collect per-instrument speed arrays
     records = []
-    for level_idx in aqd_idx:
-        spd = np.array([np.nan])
+    for level_idx in aquadopp_idx:
+        speed = np.array([np.nan])
         if speed_var in ds.data_vars:
-            spd = ds[speed_var].values[:, level_idx].ravel()
+            speed = ds[speed_var].values[:, level_idx].ravel()
         if (
-            not np.isfinite(spd).any()
+            not np.isfinite(speed).any()
             and u_var in ds.data_vars
             and v_var in ds.data_vars
         ):
-            spd, _ = speed_direction(
+            speed, _ = speed_direction(
                 ds[u_var].values[:, level_idx], ds[v_var].values[:, level_idx]
             )
-        spd_clean = spd[np.isfinite(spd)]
-        if spd_clean.size:
-            records.append((float(habs[level_idx]), str(serials[level_idx]), spd_clean))
+        speed_clean = speed[np.isfinite(speed)]
+        if speed_clean.size:
+            records.append(
+                (float(habs[level_idx]), str(serials[level_idx]), speed_clean)
+            )
 
     if not records:
         return None
@@ -657,10 +661,10 @@ def fig_stack_speed_profile(
 
     fig, ax = plt.subplots(figsize=(width_in, max(3, len(records) * 0.7 + 1)))
 
-    for hab, serial, spd_clean in records:
-        bp = _draw_depth_box(
+    for hab, serial, speed_clean in records:
+        box = _draw_depth_box(
             ax,
-            spd_clean,
+            speed_clean,
             hab,
             width=box_width,
             color="steelblue",
@@ -676,7 +680,7 @@ def fig_stack_speed_profile(
         )
 
         # Serial label to the right of the actual whisker end (not the theoretical cap)
-        whisker_end = bp["whiskers"][1].get_xdata()[-1]
+        whisker_end = box["whiskers"][1].get_xdata()[-1]
         ax.text(
             whisker_end * 1.02,
             hab,
@@ -2305,10 +2309,7 @@ def _draw_depth_box(
     boxprops: dict[str, Any] | None = None,
     **box_kw: Any,
 ) -> dict[str, list]:
-    """Draw a horizontal box of *values* at *y*, filled in *color*, and return its artists.
-
-    *boxprops* adds to the box's fill; *box_kw* goes to :meth:`~matplotlib.axes.Axes.boxplot`.
-    """
+    """Draw a horizontal box of *values* at *y*, filled in *color*, and return its artists."""
     return ax.boxplot(
         values,
         positions=[y],
@@ -2429,12 +2430,7 @@ def draw_direction_profile_by_deployment(
 def _direction_points(
     ds: xr.Dataset, by: dict[str, Any]
 ) -> tuple[list[tuple[int, float, float, float]], dict[int, np.ndarray], float] | None:
-    """Return the direction markers, the ADCP direction profiles and the axis centre (°).
-
-    A marker is ``(deployment, depth, direction, spread)``: the direction of the mean of
-    the daily-mean velocities and the circular standard deviation of the daily-mean
-    directions, from three days or more. None when no depth has three days.
-    """
+    """Return the direction markers, the ADCP direction profiles and the axis centre, or None."""
     time = ds["time"].values
     mean_uv = []
 
@@ -2448,6 +2444,7 @@ def _direction_points(
         du, dv = du[:n_days], dv[:n_days]
         mean_uv.append((float(du.mean()), float(dv.mean())))
         angle = np.arctan2(du, dv)
+        # Spread: the circular standard deviation of the daily-mean directions.
         resultant = float(np.hypot(np.cos(angle).mean(), np.sin(angle).mean()))
         spread = (
             float(np.degrees(np.sqrt(-2.0 * np.log(resultant))))

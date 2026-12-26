@@ -943,7 +943,7 @@ def draw_quantile_band(
     color: str,
     alpha: float,
     median: np.ndarray | None = None,
-    edge_style: str | None = None,
+    edge_linestyle: str | None = None,
     label: str | None = None,
     median_label: str | None = None,
 ) -> PolyCollection:
@@ -966,7 +966,7 @@ def draw_quantile_band(
         Opacity of the band.
     median : numpy.ndarray or None, optional
         The median at each *y*; no median line when None.
-    edge_style : str or None, optional
+    edge_linestyle : str or None, optional
         Line style of the edges, such as ``":"``; no edge lines when None.
     label, median_label : str or None, optional
         Legend labels of the band and of the median line.
@@ -979,9 +979,9 @@ def draw_quantile_band(
     band = ax.fill_betweenx(y, lower, upper, color=color, alpha=alpha, label=label)
     if median is not None:
         ax.plot(median, y, color=color, linewidth=1.5, label=median_label)
-    if edge_style is not None:
+    if edge_linestyle is not None:
         for edge in (lower, upper):
-            ax.plot(edge, y, color=color, linewidth=0.6, linestyle=edge_style)
+            ax.plot(edge, y, color=color, linewidth=0.6, linestyle=edge_linestyle)
     return band
 
 

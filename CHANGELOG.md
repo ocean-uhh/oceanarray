@@ -13,7 +13,7 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 
 ### Changed
 - `draw_adcp_velocity` is now `fig_instrument_adcp` (it makes a whole figure) and draws its panels through `plot_section` (the direction panel keeps its own 20-color mesh), split into named helpers; `plot_section` takes `ticks=`. No figure changes (#208).
-- `draw_aquadopp_speed_profile`, `draw_velocity_iqr_profile` and `draw_site_profiles` are now `fig_stack_speed_profile`, `fig_velocity_iqr_profile` and `fig_site_profiles` (each makes a whole figure). No figure changes (#NNN).
+- `draw_aquadopp_speed_profile`, `draw_velocity_iqr_profile`, `draw_site_profiles` are now `fig_stack_speed_profile`, `fig_velocity_iqr_profile`, `fig_site_profiles`; no figure changes (#NNN).
 - Stack cat figures and the Grid cat sections show every record; the current roses and the Grid cat median profiles still leave out short ones.
 
 ### Deprecated

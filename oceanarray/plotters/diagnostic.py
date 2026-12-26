@@ -1328,12 +1328,12 @@ def fig_velocity_iqr_profile(
     if "current_speed" not in ds.data_vars and all(
         vv in ds.data_vars for vv in ("east_velocity", "north_velocity")
     ):
-        spd = np.sqrt(
+        speed = np.sqrt(
             ds["east_velocity"].values ** 2 + ds["north_velocity"].values ** 2
         )
         ds = ds.assign(
             current_speed=_xr.DataArray(
-                spd,
+                speed,
                 dims=ds["east_velocity"].dims,
                 coords=ds["east_velocity"].coords,
                 attrs={"units": "m s-1", "long_name": "Current speed"},
@@ -1357,12 +1357,12 @@ def fig_velocity_iqr_profile(
 
     n_panels = int(has_speed) + int(has_horiz) + 1  # +1 for count panel
     # The levels with velocity, down to the seabed, at the hydrography's scale.
-    vel_fields = [
+    velocity_fields = [
         ds[vv].values
         for vv in ("east_velocity", "north_velocity")
         if vv in ds.data_vars
     ] or [ds["current_speed"].values]
-    extent = pressure_extent(pressure, vel_fields)
+    extent = pressure_extent(pressure, velocity_fields)
     p_bed = seabed_pressure(ds)
     if extent is not None and p_bed is not None and p_bed > extent[1]:
         extent = (extent[0], p_bed + 0.02 * (p_bed - extent[0]))
@@ -1387,8 +1387,8 @@ def fig_velocity_iqr_profile(
 
     # Seabed: the water depth converted to pressure (left out without a latitude).
     if p_bed is not None:
-        for _ax in axs:
-            _ax.axhline(p_bed, color="k", linewidth=2.0, linestyle="-", zorder=5)
+        for ax in axs:
+            ax.axhline(p_bed, color="k", linewidth=2.0, linestyle="-", zorder=5)
 
     return fig
 
@@ -1396,11 +1396,7 @@ def fig_velocity_iqr_profile(
 def _profile_axes(
     width_in: float, ax_h: float, n_panels: int
 ) -> tuple[plt.Figure, list[plt.Axes]]:
-    """Return a figure of *n_panels* panels side by side, sharing the pressure axis.
-
-    The last panel, for the count, is half as wide as the others; only the first shows
-    pressure tick labels.
-    """
+    """Return a figure and its panels side by side on a shared pressure axis, the last half as wide."""
     import matplotlib.pyplot as plt
 
     left_in, right_in, gap_in = 0.72, 0.15, 0.25
@@ -1424,20 +1420,17 @@ def _profile_axes(
         )
         axs.append(ax)
         x0 += ratio * unit_w + gap_in
-    for _ax in axs[1:]:
-        _ax.tick_params(labelleft=False)
-    for _ax in axs:
-        grid_despine(_ax)
+    for ax in axs[1:]:
+        ax.tick_params(labelleft=False)
+    for ax in axs:
+        grid_despine(ax)
     return fig, axs
 
 
 def _plot_speed_quantiles(
     ax: plt.Axes, pressure: np.ndarray, speed: np.ndarray, coverage_mask: np.ndarray
 ) -> None:
-    """Draw the median of *speed* on ``(time, level)`` with its 2.5–97.5 % and 25–75 % bands.
-
-    Only the levels in *coverage_mask* are drawn.
-    """
+    """Draw the median speed of the covered levels with its 2.5–97.5 % and 25–75 % bands."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN pressure levels
         p025, p25, p50, p75, p975 = np.nanpercentile(
@@ -1453,7 +1446,7 @@ def _plot_speed_quantiles(
             p975[valid],
             color="steelblue",
             alpha=0.15,
-            edge_style=":",
+            edge_linestyle=":",
             label="2.5–97.5 %",
         )
         draw_quantile_band(
@@ -1477,12 +1470,9 @@ def _plot_speed_quantiles(
 def _plot_east_north_quantiles(
     ax: plt.Axes, ds: xr.Dataset, pressure: np.ndarray, coverage_mask: np.ndarray
 ) -> None:
-    """Draw the median east and north velocity, each with its 25–75 % band.
-
-    East is blue (#0072B2), north orange (#E69F00): Okabe-Ito colors that the common
-    color-vision deficiencies tell apart. Only the levels in *coverage_mask* are drawn.
-    """
+    """Draw the median east and north velocity of the covered levels, each with its 25–75 % band."""
     band_max = 0.0
+    # Okabe-Ito blue and orange, which the common color-vision deficiencies tell apart.
     for var_name, color, label in (
         ("east_velocity", "#0072B2", "Eastward"),
         ("north_velocity", "#E69F00", "Northward"),
@@ -1501,7 +1491,7 @@ def _plot_east_north_quantiles(
             color=color,
             alpha=0.25,
             median=p50[valid],
-            edge_style="--",
+            edge_linestyle="--",
             median_label=label,
         )
         edge_max = np.nanmax(np.abs([p25[valid], p75[valid]]))
