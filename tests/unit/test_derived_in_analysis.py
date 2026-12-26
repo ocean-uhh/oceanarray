@@ -161,7 +161,7 @@ def test_knockdown_is_built_once_per_deployment_report(tmp_path, monkeypatch) ->
 
 def test_seabed_line_and_overflow_level_use_pressure(grid: xr.Dataset) -> None:
     """The velocity-profile seabed line and the overflow level sit at the seabed pressure."""
-    from oceanarray.plotters.diagnostic import draw_velocity_iqr_profile
+    from oceanarray.plotters.diagnostic import fig_velocity_iqr_profile
     from oceanarray.plotters.hydrography import draw_overflow_temperature
 
     lat, _ = dv.mooring_position(grid)
@@ -169,7 +169,7 @@ def test_seabed_line_and_overflow_level_use_pressure(grid: xr.Dataset) -> None:
     assert dv.seabed_pressure(grid) == pytest.approx(p_bed)
     assert p_bed > float(grid.attrs["waterdepth"])
 
-    fig = draw_velocity_iqr_profile(grid)
+    fig = fig_velocity_iqr_profile(grid)
     if fig is not None:
         ys = [
             ln.get_ydata()[0]

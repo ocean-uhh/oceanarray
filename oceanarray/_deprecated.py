@@ -405,6 +405,21 @@ RENAMED_NEXT: dict[str, str] = {
     "oceanarray.plotters.current.draw_adcp_velocity": (
         "oceanarray.plotters.fig_instrument_adcp"
     ),
+    "oceanarray.plotters.draw_aquadopp_speed_profile": (
+        "oceanarray.plotters.fig_stack_speed_profile"
+    ),
+    "oceanarray.plotters.current.draw_aquadopp_speed_profile": (
+        "oceanarray.plotters.fig_stack_speed_profile"
+    ),
+    "oceanarray.plotters.draw_velocity_iqr_profile": (
+        "oceanarray.plotters.fig_velocity_iqr_profile"
+    ),
+    "oceanarray.plotters.diagnostic.draw_velocity_iqr_profile": (
+        "oceanarray.plotters.fig_velocity_iqr_profile"
+    ),
+    "oceanarray.plotters.site.draw_site_profiles": (
+        "oceanarray.plotters.site.fig_site_profiles"
+    ),
     "oceanarray.plotters.primitives.pcolormesh_panel": (
         "oceanarray.plotters.section_panels.plot_section with "
         "oceanarray.plotters.colorbars.label_colorbar"

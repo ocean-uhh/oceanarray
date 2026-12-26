@@ -40,6 +40,7 @@ from oceanarray.plotters.helpers import (
 from oceanarray.plotters.primitives import (
     date_axis,
     date_offset_left,
+    draw_quantile_band,
     draw_trajectory,
     figure_title,
     hodograph_panel,
@@ -577,7 +578,7 @@ def draw_hodograph(
     return fig
 
 
-def draw_aquadopp_speed_profile(
+def fig_stack_speed_profile(
     ds: xr.Dataset,
     speed_var: str = "current_speed",
     u_var: str = "east_velocity",
@@ -624,43 +625,46 @@ def draw_aquadopp_speed_profile(
     instr_types = ds[instr_type_var].values
     serials = ds[serial_var].values
     habs = ds[hab_var].values
-    aqd_idx = [i for i, t in enumerate(instr_types) if str(t).lower() == "aquadopp"]
+    aqd_idx = [ii for ii, tt in enumerate(instr_types) if str(tt).lower() == "aquadopp"]
 
     if not aqd_idx:
         return None
 
     # Collect per-instrument speed arrays
     records = []
-    for i in aqd_idx:
+    for level_idx in aqd_idx:
         spd = np.array([np.nan])
         if speed_var in ds.data_vars:
-            spd = ds[speed_var].values[:, i].ravel()
+            spd = ds[speed_var].values[:, level_idx].ravel()
         if (
             not np.isfinite(spd).any()
             and u_var in ds.data_vars
             and v_var in ds.data_vars
         ):
-            spd, _ = speed_direction(ds[u_var].values[:, i], ds[v_var].values[:, i])
+            spd, _ = speed_direction(
+                ds[u_var].values[:, level_idx], ds[v_var].values[:, level_idx]
+            )
         spd_clean = spd[np.isfinite(spd)]
         if spd_clean.size:
-            records.append((float(habs[i]), str(serials[i]), spd_clean))
+            records.append((float(habs[level_idx]), str(serials[level_idx]), spd_clean))
 
     if not records:
         return None
 
-    hab_vals = [r[0] for r in records]
+    hab_vals = [rr[0] for rr in records]
     hab_range = max(hab_vals) - min(hab_vals) if len(hab_vals) > 1 else 10.0
     box_width = max(2.0, hab_range * 0.06)
 
     fig, ax = plt.subplots(figsize=(width_in, max(3, len(records) * 0.7 + 1)))
 
     for hab, serial, spd_clean in records:
-        bp = ax.boxplot(
+        bp = _draw_depth_box(
+            ax,
             spd_clean,
-            orientation="horizontal",
-            positions=[hab],
-            widths=box_width,
-            patch_artist=True,
+            hab,
+            width=box_width,
+            color="steelblue",
+            alpha=0.6,
             flierprops={
                 "marker": ".",
                 "markersize": 2,
@@ -670,8 +674,6 @@ def draw_aquadopp_speed_profile(
             medianprops={"color": "navy", "linewidth": 1.5},
             manage_ticks=False,
         )
-        bp["boxes"][0].set_facecolor("steelblue")
-        bp["boxes"][0].set_alpha(0.6)
 
         # Serial label to the right of the actual whisker end (not the theoretical cap)
         whisker_end = bp["whiskers"][1].get_xdata()[-1]
@@ -2230,37 +2232,44 @@ def draw_speed_profile_by_deployment(
     used: set[int] = set()
     # An ADCP: per deployment, the bins' median speed against depth, middle 50 % shaded.
     profiles = _adcp_profiles(
-        by, lambda rows, j: np.percentile(speed[rows, j], [25, 50, 75])
+        by,
+        lambda rows, level_idx: np.percentile(speed[rows, level_idx], [25, 50, 75]),
     )
-    for k, prof in profiles.items():
-        color = deployment_color(k, by["n"])
-        ax.fill_betweenx(prof[:, 0], prof[:, 1], prof[:, 3], color=color, alpha=0.3)
-        ax.plot(prof[:, 2], prof[:, 0], color=color, lw=1.5)
-        used.add(k)
-    for (_label, j), y, drawn, adcp in zip(
+    for dep_idx, prof in profiles.items():
+        color = deployment_color(dep_idx, by["n"])
+        draw_quantile_band(
+            ax,
+            prof[:, 0],
+            prof[:, 1],
+            prof[:, 3],
+            color=color,
+            alpha=0.3,
+            median=prof[:, 2],
+        )
+        used.add(dep_idx)
+    for (_label, level_idx), y, drawn, adcp in zip(
         by["groups"], by["depth"], by["cells"], by["adcp"], strict=True
     ):
-        for m, (k, rows) in enumerate(() if adcp else drawn):
-            color = deployment_color(k, by["n"])
+        for ii, (dep_idx, rows) in enumerate(() if adcp else drawn):
+            color = deployment_color(dep_idx, by["n"])
             # Side by side about the depth's value, so deployments do not overlap.
-            ax.boxplot(
-                speed[rows, j],
-                positions=[y + (m - (len(drawn) - 1) / 2) * box_w],
-                widths=box_w,
-                orientation="horizontal",
-                patch_artist=True,
+            _draw_depth_box(
+                ax,
+                speed[rows, level_idx],
+                y + (ii - (len(drawn) - 1) / 2) * box_w,
+                width=box_w,
+                color=color,
+                alpha=0.45,
                 showfliers=False,
                 boxprops={
-                    "facecolor": color,
-                    "alpha": 0.45,
                     "edgecolor": color,
-                    "hatch": deployment_hatch(k, by["n"]),
+                    "hatch": deployment_hatch(dep_idx, by["n"]),
                 },
                 medianprops={"color": color, "linewidth": 1.5},
                 whiskerprops={"color": color},
                 capprops={"color": color},
             )
-            used.add(k)
+            used.add(dep_idx)
     if not used:
         plt.close(fig)
         return None
@@ -2272,17 +2281,43 @@ def draw_speed_profile_by_deployment(
         fig,
         [
             Patch(
-                facecolor=deployment_color(k, by["n"]),
-                edgecolor=deployment_color(k, by["n"]),
+                facecolor=deployment_color(dep_idx, by["n"]),
+                edgecolor=deployment_color(dep_idx, by["n"]),
                 alpha=0.45,
-                hatch=deployment_hatch(k, by["n"]),
-                label=by["names"][k],
+                hatch=deployment_hatch(dep_idx, by["n"]),
+                label=by["names"][dep_idx],
             )
-            for k in sorted(used)
+            for dep_idx in sorted(used)
         ],
     )
     plot_title(ax, "Current speed by depth and deployment")
     return fig
+
+
+def _draw_depth_box(
+    ax: plt.Axes,
+    values: np.ndarray,
+    y: float,
+    *,
+    width: float,
+    color: str,
+    alpha: float,
+    boxprops: dict[str, Any] | None = None,
+    **box_kw: Any,
+) -> dict[str, list]:
+    """Draw a horizontal box of *values* at *y*, filled in *color*, and return its artists.
+
+    *boxprops* adds to the box's fill; *box_kw* goes to :meth:`~matplotlib.axes.Axes.boxplot`.
+    """
+    return ax.boxplot(
+        values,
+        positions=[y],
+        widths=width,
+        orientation="horizontal",
+        patch_artist=True,
+        boxprops={"facecolor": color, "alpha": alpha, **(boxprops or {})},
+        **box_kw,
+    )
 
 
 def _daily_mean(time: np.ndarray, values: np.ndarray) -> np.ndarray:
@@ -2293,7 +2328,7 @@ def _daily_mean(time: np.ndarray, values: np.ndarray) -> np.ndarray:
     return series.resample("1D").mean().dropna().to_numpy()
 
 
-def draw_direction_profile_by_deployment(  # noqa: C901
+def draw_direction_profile_by_deployment(
     ds: xr.Dataset, *, width_in: float = report_tokens.W_HALF
 ) -> plt.Figure | None:
     """Draw the current direction per velocity depth and deployment of a concatenated stack.
@@ -2328,19 +2363,89 @@ def draw_direction_profile_by_deployment(  # noqa: C901
     )
 
     by = _velocity_by_depth(ds)
-    if by is None:
+    found = None if by is None else _direction_points(ds, by)
+    if found is None:
         return None
+    points, profiles, centre = found
+
+    fig, ax = plt.subplots(figsize=(width_in, width_in * 0.9), layout="constrained")
+    used: set[int] = set()
+    lo_edge, hi_edge = centre - 180.0, centre + 180.0
+    # An ADCP: per deployment, its bins' direction against depth, ± the spread shaded.
+    for dep_idx, prof in profiles.items():
+        color = deployment_color(dep_idx, by["n"])
+        x = centre + ((prof[:, 1] - centre + 180.0) % 360.0) - 180.0
+        draw_quantile_band(
+            ax,
+            prof[:, 0],
+            np.maximum(x - prof[:, 2], lo_edge),
+            np.minimum(x + prof[:, 2], hi_edge),
+            color=color,
+            alpha=0.3,
+            median=x,
+        )
+        used.add(dep_idx)
+    for dep_idx, y, angle, spread in points:
+        x = centre + ((angle - centre + 180.0) % 360.0) - 180.0
+        color = deployment_color(dep_idx, by["n"])
+        # A bar past the axis edge stops there, with an arrow pointing on.
+        lo, hi = max(x - spread, lo_edge), min(x + spread, hi_edge)
+        ax.plot([lo, hi], [y, y], color=color, lw=1.0)
+        for end, clipped, arrow in (
+            (lo, lo > x - spread, "<"),
+            (hi, hi < x + spread, ">"),
+        ):
+            ax.plot(end, y, marker=arrow if clipped else "|", color=color, ms=4)
+        ax.plot(
+            x,
+            y,
+            marker=deployment_marker(dep_idx, by["n"]),
+            color=color,
+            ms=5,
+            ls="none",
+        )
+        used.add(dep_idx)
+    _depth_axis(ax, by)
+    _direction_axis(ax, centre)
+    grid_despine(ax, axis="x")
+    legend_below(
+        fig,
+        [
+            plt.Line2D(
+                [],
+                [],
+                ls="none",
+                marker=deployment_marker(dep_idx, by["n"]),
+                color=deployment_color(dep_idx, by["n"]),
+                label=by["names"][dep_idx],
+            )
+            for dep_idx in sorted(used)
+        ],
+    )
+    plot_title(ax, "Current direction by depth and deployment")
+    return fig
+
+
+def _direction_points(
+    ds: xr.Dataset, by: dict[str, Any]
+) -> tuple[list[tuple[int, float, float, float]], dict[int, np.ndarray], float] | None:
+    """Return the direction markers, the ADCP direction profiles and the axis centre (°).
+
+    A marker is ``(deployment, depth, direction, spread)``: the direction of the mean of
+    the daily-mean velocities and the circular standard deviation of the daily-mean
+    directions, from three days or more. None when no depth has three days.
+    """
     time = ds["time"].values
     mean_uv = []
 
-    def direction(rows: np.ndarray, j: int) -> tuple[float, float] | None:
+    def direction(rows: np.ndarray, level_idx: int) -> tuple[float, float] | None:
         """Return the direction of the mean of daily means (°) and its spread (°)."""
-        du = _daily_mean(time[rows], by["u"][rows, j])
-        dv = _daily_mean(time[rows], by["v"][rows, j])
-        n = min(du.size, dv.size)
-        if n < 3:
+        du = _daily_mean(time[rows], by["u"][rows, level_idx])
+        dv = _daily_mean(time[rows], by["v"][rows, level_idx])
+        n_days = min(du.size, dv.size)
+        if n_days < 3:
             return None
-        du, dv = du[:n], dv[:n]
+        du, dv = du[:n_days], dv[:n_days]
         mean_uv.append((float(du.mean()), float(dv.mean())))
         angle = np.arctan2(du, dv)
         resultant = float(np.hypot(np.cos(angle).mean(), np.sin(angle).mean()))
@@ -2351,79 +2456,37 @@ def draw_direction_profile_by_deployment(  # noqa: C901
         )
         return float(flow_direction(*mean_uv[-1])), min(spread, 180.0)
 
-    points = []  # (k, y, direction °, spread °)
-    for (_label, j), y, drawn, adcp in zip(
+    points = []
+    for (_label, level_idx), y, drawn, adcp in zip(
         by["groups"], by["depth"], by["cells"], by["adcp"], strict=True
     ):
-        for m, (k, rows) in enumerate(() if adcp else drawn):
-            found = direction(rows, j)
+        for ii, (dep_idx, rows) in enumerate(() if adcp else drawn):
+            found = direction(rows, level_idx)
             if found is not None:
-                offset = (m - (len(drawn) - 1) / 2) * by["offset"]
-                points.append((k, y + offset, *found))
+                offset = (ii - (len(drawn) - 1) / 2) * by["offset"]
+                points.append((dep_idx, y + offset, *found))
     profiles = _adcp_profiles(by, direction)
     if not points and not profiles:
         return None
-    centre = float(flow_direction(*np.sum(mean_uv, axis=0)))
+    return points, profiles, float(flow_direction(*np.sum(mean_uv, axis=0)))
 
-    fig, ax = plt.subplots(figsize=(width_in, width_in * 0.9), layout="constrained")
-    used: set[int] = set()
-    lo_edge, hi_edge = centre - 180.0, centre + 180.0
-    # An ADCP: per deployment, its bins' direction against depth, ± the spread shaded.
-    for k, prof in profiles.items():
-        color = deployment_color(k, by["n"])
-        x = centre + ((prof[:, 1] - centre + 180.0) % 360.0) - 180.0
-        ax.fill_betweenx(
-            prof[:, 0],
-            np.maximum(x - prof[:, 2], lo_edge),
-            np.minimum(x + prof[:, 2], hi_edge),
-            color=color,
-            alpha=0.3,
-        )
-        ax.plot(x, prof[:, 0], color=color, lw=1.5)
-        used.add(k)
-    for k, y, angle, spread in points:
-        x = centre + ((angle - centre + 180.0) % 360.0) - 180.0
-        color = deployment_color(k, by["n"])
-        # A bar past the axis edge stops there, with an arrow pointing on.
-        lo, hi = max(x - spread, lo_edge), min(x + spread, hi_edge)
-        ax.plot([lo, hi], [y, y], color=color, lw=1.0)
-        for end, clipped, arrow in (
-            (lo, lo > x - spread, "<"),
-            (hi, hi < x + spread, ">"),
-        ):
-            ax.plot(end, y, marker=arrow if clipped else "|", color=color, ms=4)
-        ax.plot(
-            x, y, marker=deployment_marker(k, by["n"]), color=color, ms=5, ls="none"
-        )
-        used.add(k)
-    _depth_axis(ax, by)
-    ax.set_xlim(lo_edge, hi_edge)
+
+def _direction_axis(ax: plt.Axes, centre: float) -> None:
+    """Set *ax*'s horizontal axis to *centre* ± 180°, a tick each 90° labelled 0–360."""
+    ax.set_xlim(centre - 180.0, centre + 180.0)
     ticks = np.arange(
         np.ceil((centre - 180.0) / 90.0) * 90.0, centre + 180.0 + 1e-9, 90.0
     )
     ax.set_xticks(ticks)
-    ax.set_xticklabels([f"{t % 360:.0f}" for t in ticks])
+    ax.set_xticklabels([f"{tt % 360:.0f}" for tt in ticks])
     ax.set_xlabel("Current direction, toward (°T)")
-    grid_despine(ax, axis="x")
-    legend_below(
-        fig,
-        [
-            plt.Line2D(
-                [],
-                [],
-                ls="none",
-                marker=deployment_marker(k, by["n"]),
-                color=deployment_color(k, by["n"]),
-                label=by["names"][k],
-            )
-            for k in sorted(used)
-        ],
-    )
-    plot_title(ax, "Current direction by depth and deployment")
-    return fig
 
 
 #: Released names now renamed: each still imports, warning, until 0.10.0.
 __getattr__ = _deprecated.moved_names(
-    __name__, {"draw_adcp_velocity": lambda: fig_instrument_adcp}
+    __name__,
+    {
+        "draw_adcp_velocity": lambda: fig_instrument_adcp,
+        "draw_aquadopp_speed_profile": lambda: fig_stack_speed_profile,
+    },
 )

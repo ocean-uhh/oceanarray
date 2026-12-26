@@ -8,14 +8,17 @@ All notable changes to oceanarray are documented here, one line per change. Upgr
 ## [Unreleased]
 
 ### Added
+- `plotters.primitives.draw_quantile_band`, the band, median and edge lines the velocity profile figures share; no figure changes (#NNN).
 - `plotters.section_panels.plot_section`, the shared mesh-and-colorbar core the grid section figures draw through; no figure changes (#202).
 
 ### Changed
 - `draw_adcp_velocity` is now `fig_instrument_adcp` (it makes a whole figure) and draws its panels through `plot_section` (the direction panel keeps its own 20-color mesh), split into named helpers; `plot_section` takes `ticks=`. No figure changes (#208).
+- `draw_aquadopp_speed_profile`, `draw_velocity_iqr_profile` and `draw_site_profiles` are now `fig_stack_speed_profile`, `fig_velocity_iqr_profile` and `fig_site_profiles` (each makes a whole figure). No figure changes (#NNN).
 - Stack cat figures and the Grid cat sections show every record; the current roses and the Grid cat median profiles still leave out short ones.
 
 ### Deprecated
 - `plotters.draw_adcp_velocity`: use `plotters.fig_instrument_adcp`, the same function; removed in 0.10.0 (#208).
+- `plotters.draw_aquadopp_speed_profile`, `plotters.draw_velocity_iqr_profile` and `plotters.site.draw_site_profiles`: use the `fig_` names above, the same functions; removed in 0.10.0 (#NNN).
 - `plotters.primitives.pcolormesh_panel` (draw through `plotters.section_panels.plot_section` with `plotters.colorbars.label_colorbar`); removed in 0.10.0 (#203).
 
 ### Fixed

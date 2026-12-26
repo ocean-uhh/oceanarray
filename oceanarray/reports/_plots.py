@@ -31,8 +31,8 @@ from ..plotters.diagnostic import (
     _plot_pitch_roll,
     draw_data_histogram,
     draw_instrument_spacing,
-    draw_velocity_iqr_profile,
     draw_windows,
+    fig_velocity_iqr_profile,
 )
 from ..plotters.helpers import QC_MARKER as _QC_MARKER
 from ..plotters.helpers import (  # noqa: F401
@@ -576,7 +576,7 @@ def _make_grid_ts_diagram_b64_and_limits(
 
 def _make_velocity_iqr_profile_b64(ds: xr.Dataset, scale: Any = None) -> str | None:
     """Return base64 PNG: percentile profiles of gridded velocity, at the page's scale."""
-    return render_b64(draw_velocity_iqr_profile, ds, scale=scale, optional=True)
+    return render_b64(fig_velocity_iqr_profile, ds, scale=scale, optional=True)
 
 
 def _make_grid_n2_b64(
@@ -733,9 +733,9 @@ def _make_instrument_spacing_b64(ds: xr.Dataset) -> str | None:
 
 def _make_aquadopp_speed_profile_b64(ds: xr.Dataset) -> str | None:
     """Horizontal speed boxplots per Aquadopp positioned by HAB, for stack page."""
-    from oceanarray.plotters.current import draw_aquadopp_speed_profile
+    from oceanarray.plotters.current import fig_stack_speed_profile
 
-    return render_slot(draw_aquadopp_speed_profile, ds, slot="half", optional=True)
+    return render_slot(fig_stack_speed_profile, ds, slot="half", optional=True)
 
 
 def _make_adcp_progressive_vector_b64(ds: xr.Dataset) -> str | None:
