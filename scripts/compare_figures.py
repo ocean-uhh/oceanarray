@@ -148,6 +148,41 @@ def _compare(out_dir: Path) -> list[str]:
     return problems
 
 
+def _write_page(out_dir: Path, problems: list[str]) -> Path:
+    """Write ``index.html``: each before and after pair side by side, problems first."""
+    import html
+
+    status = {line.split(": ", 1)[1]: line.split(": ", 1)[0] for line in problems}
+    names = {
+        png_path.name
+        for side in ("before", "after")
+        for png_path in (out_dir / side).glob("*.png")
+    }
+    rows = []
+    for name in sorted(names, key=lambda nn: (nn not in status, nn)):
+        cells = "".join(
+            f'<td><img src="{side}/{html.escape(name)}"></td>'
+            if (out_dir / side / name).exists()
+            else "<td>(none)</td>"
+            for side in ("before", "after")
+        )
+        title = html.escape(name.removesuffix(".png").replace("--", " | "))
+        rows.append(
+            f'<tr><th colspan="2">{title}: {status.get(name, "pixel-equal")}</th></tr>'
+            f"<tr>{cells}</tr>"
+        )
+    page_path = out_dir / "index.html"
+    page_path.write_text(
+        '<!DOCTYPE html><meta charset="utf-8"><title>Figures before and after</title>'
+        "<style>body{font-family:sans-serif}th{text-align:left;padding-top:1.5em}"
+        "td{width:50%;vertical-align:top}img{max-width:100%}</style>"
+        f"<p>Left: before. Right: after. {len(problems)} changed or unmatched.</p>"
+        f"<table>{''.join(rows)}</table>",
+        encoding="utf-8",
+    )
+    return page_path
+
+
 def main() -> int:
     """Draw the figures on both sides and report the changes."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -209,6 +244,7 @@ def main() -> int:
     print(f"{n_figures} figures drawn before; {len(problems)} changed or unmatched")
     for line in problems:
         print(f"  {line}")
+    print(f"Side by side: {_write_page(args.out_dir, problems)}")
     return 1 if problems else 0
 
 
