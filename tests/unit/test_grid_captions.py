@@ -240,10 +240,10 @@ def test_velocity_sections_match_the_hydrography_scale(gridded):
 
 def test_speed_legend_sits_at_center_right(gridded):
     """The speed panel's legend is inside the axes at the centre right."""
-    from oceanarray.plotters.diagnostic import draw_velocity_iqr_profile
+    from oceanarray.plotters.diagnostic import fig_velocity_iqr_profile
 
     ds, _ = gridded
-    fig = draw_velocity_iqr_profile(ds)
+    fig = fig_velocity_iqr_profile(ds)
     leg = fig.axes[0].get_legend()
     assert leg is not None and leg._loc == 7  # matplotlib's code for "center right"
 

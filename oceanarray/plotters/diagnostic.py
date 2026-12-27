@@ -3,12 +3,13 @@
 Knockdown: :func:`draw_knockdown_hab`, :func:`draw_knockdown_anomaly`,
 :func:`draw_knockdown_displacement`. Clock check: :func:`draw_clock_offset_check`.
 Deployment windows and distributions: :func:`draw_windows`,
-:func:`draw_data_histogram`, :func:`draw_velocity_iqr_profile`.
+:func:`draw_data_histogram`, :func:`fig_velocity_iqr_profile`.
 """
 
 from __future__ import annotations
 
 import logging
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +34,7 @@ from .helpers import (
 from .primitives import (
     date_axis,
     date_offset_left,
+    draw_quantile_band,
     figure_title,
     plot_title,
     square_axes_grid,
@@ -1284,7 +1286,7 @@ def draw_data_histogram(  # noqa: C901
         return fig
 
 
-def draw_velocity_iqr_profile(  # noqa: C901
+def fig_velocity_iqr_profile(
     ds: xr.Dataset,
     *,
     width_in: float = report_tokens.W_FULL,
@@ -1312,9 +1314,6 @@ def draw_velocity_iqr_profile(  # noqa: C901
     matplotlib.figure.Figure or None
         None without velocity.
     """
-    import warnings
-
-    import matplotlib.pyplot as plt
     import xarray as _xr
 
     from oceanarray.analysis.derived import seabed_pressure
@@ -1327,14 +1326,14 @@ def draw_velocity_iqr_profile(  # noqa: C901
 
     # Ensure current_speed exists
     if "current_speed" not in ds.data_vars and all(
-        v in ds.data_vars for v in ("east_velocity", "north_velocity")
+        vv in ds.data_vars for vv in ("east_velocity", "north_velocity")
     ):
-        spd = np.sqrt(
+        speed = np.sqrt(
             ds["east_velocity"].values ** 2 + ds["north_velocity"].values ** 2
         )
         ds = ds.assign(
             current_speed=_xr.DataArray(
-                spd,
+                speed,
                 dims=ds["east_velocity"].dims,
                 coords=ds["east_velocity"].coords,
                 attrs={"units": "m s-1", "long_name": "Current speed"},
@@ -1342,30 +1341,28 @@ def draw_velocity_iqr_profile(  # noqa: C901
         )
 
     has_speed = "current_speed" in ds.data_vars
-    has_horiz = all(v in ds.data_vars for v in ("east_velocity", "north_velocity"))
+    has_horiz = all(vv in ds.data_vars for vv in ("east_velocity", "north_velocity"))
     if not has_speed and not has_horiz:
         return None
 
     pressure = ds["pressure"].values  # 1-D (n_levels,)
 
     # Count non-NaN values at each pressure level (from east_velocity, or speed)
-    _count_ref = ds["east_velocity"].values if has_horiz else ds["current_speed"].values
-    n_good = np.sum(np.isfinite(_count_ref), axis=0)  # (n_levels,)
+    count_ref = ds["east_velocity"].values if has_horiz else ds["current_speed"].values
+    n_values = np.sum(np.isfinite(count_ref), axis=0)  # (n_levels,)
 
     # Suppress levels with < 20 % coverage relative to the best-sampled level
-    _max_good = n_good.max() if n_good.max() > 0 else 1
-    coverage_mask = n_good >= 0.2 * _max_good
-
-    # Okabe-Ito blue and orange — distinguishable for all common colour-vision deficiencies
-    _C_EAST = "#0072B2"
-    _C_NORTH = "#E69F00"
+    max_values = n_values.max() if n_values.max() > 0 else 1
+    coverage_mask = n_values >= 0.2 * max_values
 
     n_panels = int(has_speed) + int(has_horiz) + 1  # +1 for count panel
     # The levels with velocity, down to the seabed, at the hydrography's scale.
-    vel_fields = [
-        ds[v].values for v in ("east_velocity", "north_velocity") if v in ds.data_vars
+    velocity_fields = [
+        ds[vv].values
+        for vv in ("east_velocity", "north_velocity")
+        if vv in ds.data_vars
     ] or [ds["current_speed"].values]
-    extent = pressure_extent(pressure, vel_fields)
+    extent = pressure_extent(pressure, velocity_fields)
     p_bed = seabed_pressure(ds)
     if extent is not None and p_bed is not None and p_bed > extent[1]:
         extent = (extent[0], p_bed + 0.02 * (p_bed - extent[0]))
@@ -1374,6 +1371,34 @@ def draw_velocity_iqr_profile(  # noqa: C901
     if extent is None:
         extent = (float(pressure.min()), float(pressure.max()))
     ax_h = scale.height_in(extent) if scale is not None else SECTION_AXES_IN
+    fig, axs = _profile_axes(width_in, ax_h, n_panels)
+
+    ax_iter = iter(axs[:-1])  # last panel reserved for count
+    if has_speed:
+        _plot_speed_quantiles(
+            next(ax_iter), pressure, ds["current_speed"].values, coverage_mask
+        )
+    if has_horiz:
+        _plot_east_north_quantiles(next(ax_iter), ds, pressure, coverage_mask)
+    _plot_value_count(axs[-1], pressure, n_values, hourly=_hourly(ds))
+
+    axs[0].set_ylabel(f"Pressure ({unit_label('dbar')})")
+    apply_section_scale(axs[0], extent, scale)  # shared y: once
+
+    # Seabed: the water depth converted to pressure (left out without a latitude).
+    if p_bed is not None:
+        for ax in axs:
+            ax.axhline(p_bed, color="k", linewidth=2.0, linestyle="-", zorder=5)
+
+    return fig
+
+
+def _profile_axes(
+    width_in: float, ax_h: float, n_panels: int
+) -> tuple[plt.Figure, list[plt.Axes]]:
+    """Return a figure and its panels side by side on a shared pressure axis, the last half as wide."""
+    import matplotlib.pyplot as plt
+
     left_in, right_in, gap_in = 0.72, 0.15, 0.25
     top_in, bottom_in = 0.12, 0.55
     fig_h = top_in + ax_h + bottom_in
@@ -1383,141 +1408,116 @@ def draw_velocity_iqr_profile(  # noqa: C901
     unit_w = (width_in - left_in - right_in - gap_in * (n_panels - 1)) / sum(ratios)
     axs = []
     x0 = left_in
-    for r in ratios:
+    for ratio in ratios:
         ax = fig.add_axes(
             [
                 x0 / width_in,
                 bottom_in / fig_h,
-                r * unit_w / width_in,
+                ratio * unit_w / width_in,
                 ax_h / fig_h,
             ],
             sharey=axs[0] if axs else None,
         )
         axs.append(ax)
-        x0 += r * unit_w + gap_in
-    for _ax in axs[1:]:
-        _ax.tick_params(labelleft=False)
-    for _ax in axs:
-        grid_despine(_ax)
+        x0 += ratio * unit_w + gap_in
+    for ax in axs[1:]:
+        ax.tick_params(labelleft=False)
+    for ax in axs:
+        grid_despine(ax)
+    return fig, axs
 
-    ax_iter = iter(axs[:-1])  # last panel reserved for count
 
-    # ── Panel 1: current speed with 2.5/25/50/75/97.5 ────────────────────────
-    if has_speed:
-        ax = next(ax_iter)
-        data = ds["current_speed"].values  # (time, pressure)
+def _plot_speed_quantiles(
+    ax: plt.Axes, pressure: np.ndarray, speed: np.ndarray, coverage_mask: np.ndarray
+) -> None:
+    """Draw the median speed of the covered levels with its 2.5–97.5 % and 25–75 % bands."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN pressure levels
+        p025, p25, p50, p75, p975 = np.nanpercentile(
+            speed, [2.5, 25, 50, 75, 97.5], axis=0
+        )
+    valid = np.isfinite(p50) & coverage_mask
+    if valid.any():
+        y = pressure[valid]
+        draw_quantile_band(
+            ax,
+            y,
+            p025[valid],
+            p975[valid],
+            color="steelblue",
+            alpha=0.15,
+            edge_linestyle=":",
+            label="2.5–97.5 %",
+        )
+        draw_quantile_band(
+            ax,
+            y,
+            p25[valid],
+            p75[valid],
+            color="steelblue",
+            alpha=0.35,
+            median=p50[valid],
+            label="Middle 50 %",
+            median_label="Median",
+        )
+        ax.set_xlim(left=0)
+    ax.set_xlabel(f"Current speed ({unit_label('m s-1')})")
+    grid_despine(ax)
+    # Inside, at the right: it covers only some of the most extreme speeds.
+    ax.legend(loc="center right")
+
+
+def _plot_east_north_quantiles(
+    ax: plt.Axes, ds: xr.Dataset, pressure: np.ndarray, coverage_mask: np.ndarray
+) -> None:
+    """Draw the median east and north velocity of the covered levels, each with its 25–75 % band."""
+    band_max = 0.0
+    # Okabe-Ito blue and orange, which the common color-vision deficiencies tell apart.
+    for var_name, color, label in (
+        ("east_velocity", "#0072B2", "Eastward"),
+        ("north_velocity", "#E69F00", "Northward"),
+    ):
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN pressure levels
-            p025 = np.nanpercentile(data, 2.5, axis=0)
-            p25 = np.nanpercentile(data, 25, axis=0)
-            p50 = np.nanpercentile(data, 50, axis=0)
-            p75 = np.nanpercentile(data, 75, axis=0)
-            p975 = np.nanpercentile(data, 97.5, axis=0)
+            warnings.simplefilter("ignore", RuntimeWarning)
+            p25, p50, p75 = np.nanpercentile(ds[var_name].values, [25, 50, 75], axis=0)
         valid = np.isfinite(p50) & coverage_mask
-        if valid.any():
-            ax.fill_betweenx(
-                pressure[valid],
-                p025[valid],
-                p975[valid],
-                alpha=0.15,
-                color="steelblue",
-                label="2.5–97.5 %",
-            )
-            ax.fill_betweenx(
-                pressure[valid],
-                p25[valid],
-                p75[valid],
-                alpha=0.35,
-                color="steelblue",
-                label="Middle 50 %",
-            )
-            ax.plot(
-                p50[valid],
-                pressure[valid],
-                color="steelblue",
-                linewidth=1.5,
-                label="Median",
-            )
-            ax.plot(
-                p025[valid],
-                pressure[valid],
-                color="steelblue",
-                linewidth=0.6,
-                linestyle=":",
-            )
-            ax.plot(
-                p975[valid],
-                pressure[valid],
-                color="steelblue",
-                linewidth=0.6,
-                linestyle=":",
-            )
-            ax.set_xlim(left=0)
-        ax.set_xlabel(f"Current speed ({unit_label('m s-1')})")
-        grid_despine(ax)
-        # Inside, at the right: it covers only some of the most extreme speeds.
-        ax.legend(loc="center right")
+        if not valid.any():
+            continue
+        draw_quantile_band(
+            ax,
+            pressure[valid],
+            p25[valid],
+            p75[valid],
+            color=color,
+            alpha=0.25,
+            median=p50[valid],
+            edge_linestyle="--",
+            median_label=label,
+        )
+        edge_max = np.nanmax(np.abs([p25[valid], p75[valid]]))
+        if np.isfinite(edge_max):
+            band_max = max(band_max, edge_max)
+    ax.axvline(0, color="k", linewidth=0.5, linestyle="--", alpha=0.4)
+    if band_max > 0:
+        ax.set_xlim(-band_max * 1.15, band_max * 1.15)
+    ax.set_xlabel(f"Velocity ({unit_label('m s-1')})")
+    grid_despine(ax)
+    ax.legend(loc="best")
 
-    # ── Panel 2: east + north on shared axes ─────────────────────────────────
-    if has_horiz:
-        ax = next(ax_iter)
-        absmax = 0.0
-        for varname, color, label in [
-            ("east_velocity", _C_EAST, "Eastward"),
-            ("north_velocity", _C_NORTH, "Northward"),
-        ]:
-            data = ds[varname].values
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)
-                p25 = np.nanpercentile(data, 25, axis=0)
-                p50 = np.nanpercentile(data, 50, axis=0)
-                p75 = np.nanpercentile(data, 75, axis=0)
-            valid = np.isfinite(p50) & coverage_mask
-            if not valid.any():
-                continue
-            ax.fill_betweenx(
-                pressure[valid], p25[valid], p75[valid], alpha=0.25, color=color
-            )
-            ax.plot(
-                p50[valid], pressure[valid], color=color, linewidth=1.5, label=label
-            )
-            ax.plot(
-                p25[valid], pressure[valid], color=color, linewidth=0.6, linestyle="--"
-            )
-            ax.plot(
-                p75[valid], pressure[valid], color=color, linewidth=0.6, linestyle="--"
-            )
-            _abs = np.nanmax(np.abs([p25[valid], p75[valid]]))
-            if np.isfinite(_abs):
-                absmax = max(absmax, _abs)
-        ax.axvline(0, color="k", linewidth=0.5, linestyle="--", alpha=0.4)
-        if absmax > 0:
-            ax.set_xlim(-absmax * 1.15, absmax * 1.15)
-        ax.set_xlabel(f"Velocity ({unit_label('m s-1')})")
-        grid_despine(ax)
-        ax.legend(loc="best")
 
-    # ── Count panel (rightmost) ───────────────────────────────────────────────
-    ax_count = axs[-1]
-    ax_count.barh(
+def _plot_value_count(
+    ax: plt.Axes, pressure: np.ndarray, n_values: np.ndarray, *, hourly: bool
+) -> None:
+    """Draw the number of values at each pressure level as horizontal bars."""
+    ax.barh(
         pressure,
-        n_good,
+        n_values,
         height=np.diff(pressure).mean() * 0.8 if len(pressure) > 1 else 5,
         color="gray",
         alpha=0.6,
     )
-    ax_count.set_xlabel("Hourly values" if _hourly(ds) else "Values")
-    grid_despine(ax_count)
-
-    axs[0].set_ylabel(f"Pressure ({unit_label('dbar')})")
-    apply_section_scale(axs[0], extent, scale)  # shared y: once
-
-    # Seabed: the water depth converted to pressure (left out without a latitude).
-    if p_bed is not None:
-        for _ax in axs:
-            _ax.axhline(p_bed, color="k", linewidth=2.0, linestyle="-", zorder=5)
-
-    return fig
+    ax.set_xlabel("Hourly values" if hourly else "Values")
+    grid_despine(ax)
 
 
 def _hourly(ds: xr.Dataset) -> bool:
@@ -1574,3 +1574,9 @@ def draw_instrument_spacing(
     ax.set_ylabel("Count (instrument pair × time step)")
     plot_title(ax, "Instrument spacing")
     return fig
+
+
+#: Released names now renamed: each still imports, warning, until 0.10.0.
+__getattr__ = _deprecated.moved_names(
+    __name__, {"draw_velocity_iqr_profile": lambda: fig_velocity_iqr_profile}
+)

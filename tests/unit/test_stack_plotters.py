@@ -18,8 +18,8 @@ import xarray as xr
 
 from oceanarray.config import parameters as params
 from oceanarray.plotters.current import (
-    draw_aquadopp_speed_profile,
     draw_aquadopp_tilt_panels,
+    fig_stack_speed_profile,
 )
 from oceanarray.plotters.diagnostic import draw_instrument_spacing
 from oceanarray.plotters.timeseries import draw_stack_timeseries
@@ -136,12 +136,12 @@ def test_speed_profile_leaves_out_levels_without_speed(ds):
     blank = ds.copy(deep=True)
     for name in ("current_speed", "east_velocity", "north_velocity"):
         blank[name][:, _aquadopps(ds)] = np.nan
-    assert draw_aquadopp_speed_profile(blank) is None
+    assert fig_stack_speed_profile(blank) is None
     one = ds.copy(deep=True)
     k = _aquadopps(ds)[0]
     for name in ("current_speed", "east_velocity", "north_velocity"):
         one[name][:, k] = np.nan
-    fig = draw_aquadopp_speed_profile(one)
+    fig = fig_stack_speed_profile(one)
     labels = [t.get_text() for t in fig.axes[0].texts]
     plt.close(fig)
     assert f"s/n {ds['serial'].values[k]}" not in labels

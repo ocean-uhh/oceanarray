@@ -28,7 +28,6 @@ from oceanarray.plotters.current import (
     draw_adcp_progressive_vector,
     draw_adcp_rose,
     draw_adcp_trajectories,
-    draw_aquadopp_speed_profile,
     draw_grid_hodograph,
     draw_grid_progressive_vector,
     draw_grid_rose,
@@ -41,6 +40,7 @@ from oceanarray.plotters.current import (
     draw_speed_boxplot,
     draw_temperature_trajectory,
     fig_instrument_adcp,
+    fig_stack_speed_profile,
 )
 
 # ---------------------------------------------------------------------------
@@ -48,8 +48,8 @@ from oceanarray.plotters.current import (
 # ---------------------------------------------------------------------------
 from oceanarray.plotters.diagnostic import (
     draw_data_histogram,
-    draw_velocity_iqr_profile,
     draw_windows,
+    fig_velocity_iqr_profile,
 )
 
 # ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ __all__ = [
     "draw_multi_aquadopp_trajectories",
     "draw_adcp_progressive_vector",
     "draw_adcp_trajectories",
-    "draw_aquadopp_speed_profile",
+    "fig_stack_speed_profile",
     "draw_hodograph",
     "animate_hodograph",
     # draw_* — timeseries
@@ -128,7 +128,7 @@ __all__ = [
     # draw_* — diagnostic
     "draw_windows",
     "draw_data_histogram",
-    "draw_velocity_iqr_profile",
+    "fig_velocity_iqr_profile",
     # fig_* — T-S
     "fig_ts_diagram",
     "fig_instrument_adcp",
@@ -151,5 +151,7 @@ __getattr__ = _deprecated.moved_names(
         "draw_stack_ts_diagram": lambda: fig_ts_diagram,
         "draw_grid_ts_diagram": lambda: _draw_grid_ts_diagram,
         "draw_adcp_velocity": lambda: fig_instrument_adcp,
+        "draw_aquadopp_speed_profile": lambda: fig_stack_speed_profile,
+        "draw_velocity_iqr_profile": lambda: fig_velocity_iqr_profile,
     },
 )

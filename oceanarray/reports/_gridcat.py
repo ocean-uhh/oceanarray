@@ -361,7 +361,7 @@ def _figures(  # noqa: C901
     def profiles_b64(columns: list[dict], slot: str, **kwargs: Any) -> Any:
         return as_panel(
             lambda: render_slot(
-                site_plots.draw_site_profiles,
+                site_plots.fig_site_profiles,
                 columns,
                 pressure,
                 names,

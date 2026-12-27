@@ -158,6 +158,44 @@ def test_draw_adcp_velocity_is_fig_instrument_adcp(module):
     assert old is fig_instrument_adcp
 
 
+@pytest.mark.parametrize(
+    ("module", "old", "new"),
+    [
+        (
+            "oceanarray.plotters",
+            "draw_aquadopp_speed_profile",
+            "fig_stack_speed_profile",
+        ),
+        (
+            "oceanarray.plotters.current",
+            "draw_aquadopp_speed_profile",
+            "fig_stack_speed_profile",
+        ),
+        (
+            "oceanarray.plotters",
+            "draw_velocity_iqr_profile",
+            "fig_velocity_iqr_profile",
+        ),
+        (
+            "oceanarray.plotters.diagnostic",
+            "draw_velocity_iqr_profile",
+            "fig_velocity_iqr_profile",
+        ),
+        ("oceanarray.plotters.site", "draw_site_profiles", "fig_site_profiles"),
+    ],
+)
+def test_profile_figure_old_names_are_the_new_functions(module, old, new):
+    """Each old profile-figure name warns it is removed in REMOVED_IN_NEXT and is the new function."""
+    import importlib
+
+    found = importlib.import_module(module)
+    with pytest.warns(
+        DeprecationWarning, match=f"removed in {_deprecated.REMOVED_IN_NEXT}"
+    ):
+        old_function = getattr(found, old)
+    assert old_function is getattr(found, new)
+
+
 def test_pcolormesh_panel_itself_is_deprecated():
     """The whole helper warns it is removed in REMOVED_IN_NEXT, and still draws."""
     values, pressure = _grid_temperature()

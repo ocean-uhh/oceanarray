@@ -298,7 +298,7 @@ def draw_site_sections(
     return fig
 
 
-def draw_site_profiles(
+def fig_site_profiles(
     columns: Sequence[dict],
     pressure: np.ndarray,
     names: Sequence[str],
@@ -334,13 +334,13 @@ def draw_site_profiles(
     """
     import matplotlib.pyplot as plt
 
-    columns = [c for c in columns if np.isfinite(c["medians"]).any()]
+    columns = [cc for cc in columns if np.isfinite(cc["medians"]).any()]
     if not columns:
         return None
     p_edges = _edges(pressure.astype(float))
     p_range, share = (float(p_edges[0]), float(p_edges[-1])), 1.0
     if crop:
-        p_range, share = _pressure_crop([c["medians"] for c in columns], p_edges, 1)
+        p_range, share = _pressure_crop([cc["medians"] for cc in columns], p_edges, 1)
     area = max((params.GRID_PANEL_ROW_IN - _SECTION_FRAME_IN) * share, 0.5)
     fig, axes = plt.subplots(
         1,
@@ -355,14 +355,14 @@ def draw_site_profiles(
     axes = list(axes[0])
     for ax, column in zip(axes, columns, strict=True):
         medians = column["medians"]
-        for k, row in enumerate(medians):
+        for dep_idx, row in enumerate(medians):
             if np.isfinite(row).any():
                 ax.plot(
                     row,
                     pressure,
                     lw=1.2,
-                    label=names[k],
-                    **deployment_line(k, len(names)),
+                    label=names[dep_idx],
+                    **deployment_line(dep_idx, len(names)),
                 )
         finite = medians[np.isfinite(medians)]
         lo, hi = np.percentile(finite, [0.5, 99.5])
@@ -380,10 +380,14 @@ def draw_site_profiles(
     return fig
 
 
-#: Released names that moved, each still importing with a warning until 0.8.0:
-#: ``draw_site_ts`` to :mod:`.ts`, ``symmetric_limit`` to :mod:`.helpers`.
+#: Released names that moved, each still importing with a warning: until 0.8.0,
+#: ``draw_site_ts`` to :mod:`.ts` and ``symmetric_limit`` to :mod:`.helpers`; until
+#: 0.10.0, ``draw_site_profiles``, now :func:`fig_site_profiles`.
 __getattr__ = _deprecated.moved_names(
     __name__,
-    {"draw_site_ts": lambda: ts.fig_ts_profiles},
+    {
+        "draw_site_ts": lambda: ts.fig_ts_profiles,
+        "draw_site_profiles": lambda: fig_site_profiles,
+    },
     moved={"symmetric_limit": helpers},
 )

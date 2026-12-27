@@ -517,14 +517,14 @@ def test_section_isopycnals_are_labelled_in_the_right_margin(flmb_site):
 
 def test_velocity_profiles_are_cropped_with_a_zero_line():
     """Cropped to the pressures with values, the figure made shorter; dashed zero."""
-    from oceanarray.plotters.site import draw_site_profiles
+    from oceanarray.plotters.site import fig_site_profiles
 
     pressure = np.arange(20.0, 2800.0, 20.0)
     medians = np.full((2, pressure.size), np.nan)
     medians[:, pressure > 1800] = 0.05
     columns = [{"medians": medians, "title": "U (m/s)"}]
-    full = draw_site_profiles(columns, pressure, ["2016", "2017"])
-    cropped = draw_site_profiles(
+    full = fig_site_profiles(columns, pressure, ["2016", "2017"])
+    cropped = fig_site_profiles(
         columns, pressure, ["2016", "2017"], crop=True, zero_line=True
     )
     assert cropped.get_figheight() < full.get_figheight()
